@@ -1,0 +1,17 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "aurixdbg",
+      "request": "launch",
+      "name": "AURIX Debug (TC377)",
+      "device": "TC37x",
+      "configFiles": ["debug/my_board.cfg"],
+      "configCommands": ["attach_mode halt", "init"],
+      "symbolFiles": ["${workspaceFolder}/build/app.elf"],
+      "flashFiles": ["${workspaceFolder}/build/app.hex"],
+      "enableFlashing": true,
+      "stopOnEntry": true
+    }
+  ]
+}

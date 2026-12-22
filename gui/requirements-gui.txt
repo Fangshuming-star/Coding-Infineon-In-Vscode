@@ -1,0 +1,2 @@
+# GUI 本身只用 Python 标准库（tkinter）；这里只有串口监视器需要 pyserial。
+pyserial>=3.5

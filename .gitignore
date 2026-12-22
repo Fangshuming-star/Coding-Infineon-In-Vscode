@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+projects/MyTc377App/build/
+DAS/
+tricore-gcc-13.4.1/
+tricore-gcc-13.4.1-windows-x86_64.zip
+TAS_V8_5_0_SETUP.exe
+deploy_state.json
+*.log
