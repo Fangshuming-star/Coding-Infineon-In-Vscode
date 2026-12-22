@@ -43,7 +43,7 @@
 > ```text
 > 请帮我部署 Infineon AURIX TC377 的 VS Code 开发环境。
 > 仓库地址：https://github.com/Fangshuming-star/Coding-Infineon-In-Vscode
-> 部署目标文件夹：D:\Infineon-For-Code   （← 换成你的纯英文、不含中文的路径）
+> 部署目标文件夹：D:\AURIX_VSCode   （← 换成你的纯英文、不含中文的路径）
 >
 > 请先完整阅读仓库里的 README.md，然后严格按照“第 2 部分：AI 部署操作手册”执行：
 > 1. 检查目标路径必须纯英文、不含中文；
@@ -59,13 +59,14 @@
 
 # 第 2 部分：AI 部署操作手册
 
-> 目标：在一台 Windows 10/11 x64 机器上，把环境装到用户指定的**纯英文路径** `<TARGET>`（例如 `D:\Infineon-For-Code`），装好后用户可以直接用 VS Code 或图形界面编译、烧录、调试。
+> 目标：在一台 Windows 10/11 x64 机器上，把环境装到用户指定的**纯英文路径** `<TARGET>`（例如 `D:\AURIX_VSCode`），装好后用户可以直接用 VS Code 或图形界面编译、烧录、调试。
 
 ## 2.1 开工前必须确认的事
 
 1. **目标路径必须纯英文、不含中文字符**（最好也没有空格）。
-   - 用户给的路径若含中文（例如 `D:\新建文件夹\单片机`），先请用户改成一个纯英文路径再开始，例如 `D:\Infineon-For-Code`。
+   - 用户给的路径若含中文（例如 `D:\新建文件夹\单片机`），先请用户改成一个纯英文路径再开始，例如 `D:\AURIX_VSCode`。
    - `deploy.py` 会再次检查并拒绝非 ASCII 路径。
+   - 目标路径由用户提供；如果仓库本身就在目标目录，可以省略 `--target`，脚本默认使用**仓库所在目录**作为目标。脚本根据自身位置定位仓库、工程和 GUI 路径，从任意工作目录运行都可以。
 2. **不要覆盖用户已有文件**。如果 `<TARGET>` 里已有其他文件，推荐把仓库放到 `<TARGET>\Coding-Infineon-In-Vscode`，然后用 `deploy.py --target <TARGET>` 把工程/GUI 复制到 `<TARGET>` 根下（脚本遇到已存在的 `projects`、`gui`、`DAS`、`tricore-gcc-13.4.1` 会保留，不覆盖）。
 3. **系统要求**：
    - Windows 10/11 x64
@@ -122,6 +123,14 @@ python deploy\deploy.py --target "<TARGET>"
 python "<TARGET>\Coding-Infineon-In-Vscode\deploy\deploy.py" --target "<TARGET>"
 ```
 
+如果仓库就在部署目标目录里（或者想让仓库所在目录作为部署目标），可以省略 `--target`：
+
+```powershell
+python deploy\deploy.py
+```
+
+脚本会从自身位置自动定位仓库目录、`projects/MyTc377App` 和 `gui`，不依赖当前工作目录，也不包含任何个人路径。
+
 脚本按顺序执行 6 步：
 
 | 步骤 | 内容 | 产出 |
@@ -136,6 +145,7 @@ python "<TARGET>\Coding-Infineon-In-Vscode\deploy\deploy.py" --target "<TARGET>"
 可选参数：
 
 ```text
+--target <路径>          部署目标文件夹（纯英文路径；省略时默认使用仓库所在目录）
 --das-installer <路径>   指定 TAS/DAS 安装包（TAS_V8_5_0_SETUP.exe）
 --no-vscode              不自动安装 VS Code 扩展（用户自行在扩展市场装）
 --skip-build             跳过最后编译自检
@@ -169,9 +179,9 @@ Infineon TAS/DAS 是闭源免费软件，本仓库**不直接分发安装包**�
    - `<TARGET>\TAS_V8_5_0_SETUP.exe`
    - 用户 `下载` 文件夹（`%USERPROFILE%\Downloads\`）
 3. 重新运行部署脚本（可加 `--das-installer "<完整路径>"` 直接指定）。
-4. 脚本会检测到 `<TARGET>\DAS\bin\tas_server.exe` 已存在并跳过安装；若 DAS 已安装到别处（如 `C:\Program Files\DAS64`），脚本也可通过环境变量 `TAS_INSTALL_DIR` 找到并复用（但仍建议放在 `<TARGET>\DAS`，便于统一管理）。
+4. 脚本会检测到 `<TARGET>\DAS\bin\tas_server.exe` 已存在并跳过安装；若 DAS 已安装到别处（如 `C:\Program Files\DAS64` 或 `D:\AURIX_VSCode\DAS`），脚本也会通过环境变量 `TAS_INSTALL_DIR`、注册表或默认安装目录找到并复用，并把实际路径写入 `deploy_state.json` 的 `das_dir`（GUI/构建会自动读取）；仍建议放在 `<TARGET>\DAS`，便于统一管理。
 
-验证 DAS：`<TARGET>\DAS\bin\tas_server.exe` 存在，且安装日志 `<TARGET>\deploy\das_install.log` 末尾有 `Installation process succeeded.` / `Log closed.`。
+验证 DAS：`<TARGET>\DAS\bin\tas_server.exe` 存在（若复用外部 DAS，则以 `deploy_state.json` 的 `das_dir` 或脚本输出的复用路径为准），新安装时安装日志 `<TARGET>\deploy\das_install.log` 末尾有 `Installation process succeeded.` / `Log closed.`。
 
 ## 2.5 验证部署是否成功
 
@@ -215,20 +225,20 @@ dir "$env:USERPROFILE\.vscode\extensions\fabtrie.aurix-debugger-*"
    - VS Code：文件 → 打开文件夹 → 选 `<TARGET>\projects\MyTc377App`；
    - 图形界面：双击 `<TARGET>\gui\run_gui.bat`（或 `python "<TARGET>\gui\infineon_gui.py"`）。
 4. **编译**：VS Code 里按 **Ctrl+Shift+B**，或点 GUI 的“编译”；输出在 `build\app.elf`、`build\app.hex`、`build\app.map`。
-5. **下载（烧录）**：插好 miniWiggler + 板子供电；VS Code 左侧运行和调试 → 选择 `AURIX Debug (TC377)` → **F5** 自动烧录；调试会话启动后顶部中间工具栏有 **Flash Target**（重新烧录）和 **Reset**。或者 GUI 点“烧录并运行 / 烧录并暂停”。
+5. **下载（烧录）**：插好 miniWiggler + 板子供电；VS Code 左侧运行和调试 → 选择 `AURIX Debug (TC377)` → **F5** 自动烧录；调试会话启动后顶部中间工具栏有 **Flash Target**（重新烧录）和 **Reset**。或者 GUI 点“烧录运行 / 烧录暂停”。
 6. **调试**：VS Code 打断点、F5/F10/F11、变量/监视/调用堆栈/XPeripherals；GUI 提供烧录、复位、暂停、继续、单步、串口监视器（完整断点/变量调试用 VS Code）。
 7. **芯片选择**：`launch.json` 的 `device` 或 GUI 的“调试芯片”下拉框，支持 `TC33x/TC33xEXT/TC35x/TC36x/TC37x/TC37xEXT/TC38x/TC39x`；**示例工程只适配 TC377（TC37x）**，换其他芯片还需要匹配的启动文件/链接脚本/库。
 8. **改代码**：主程序 `user\cpu0_main.c`，新 `.c` 放 `code\`；详细说明见 `<TARGET>\README.md` 第 3 部分。
 9. **注意事项**：
    - 没有探头不要反复按 F5，会报 `TAS: no device connected` 属正常；检查设备管理器/供电/接线；
    - 空白芯片第一次从 Flash 启动需要写 BMHD（UCB 区）：`launch.json` 加 `"ucbWrite": true`，扩展里 Show UCBs → Compare with HEX 写入（有锁片风险，详见 README 3.6）；
-   - GUI 打开的调试会话和 VS Code F5 不能同时占用同一探头；用 VS Code 调试前先在 GUI 点“关闭调试会话”。
+   - GUI 打开的调试会话和 VS Code F5 不能同时占用同一探头；用 VS Code 调试前先在 GUI 点“关闭会话”。
 
 ## 2.7 部署常见问题
 
 | 现象 | 处理 |
 |---|---|
-| 目标路径报含中文 | 换纯英文路径，如 `D:\Infineon-For-Code`，不要在中文用户目录/中文文件夹内部署 |
+| 目标路径报含中文 | 换纯英文路径，如 `D:\AURIX_VSCode`，不要在中文用户目录/中文文件夹内部署 |
 | `TAS_V8_5_0_SETUP.exe` 找不到 | 按 2.4 让用户从 Infineon 页面下载，放到 `<TARGET>` 或 Downloads，然后重跑 `deploy.py` |
 | DAS 安装失败/退出码非 0 | 管理员权限运行终端；检查 `<TARGET>\deploy\das_install.log`；UAC 弹窗要点“是” |
 | GitHub/下载 TriCore GCC 失败 | 检查网络/代理；手动下载 `tricore-gcc-13.4.1-windows-x86_64.zip` 放到 `<TARGET>` 后重跑脚本（脚本会自动校验大小并解压） |
@@ -243,7 +253,7 @@ dir "$env:USERPROFILE\.vscode\extensions\fabtrie.aurix-debugger-*"
 
 ## 3.1 部署后的目录结构
 
-部署完成后 `<TARGET>`（例如 `D:\Infineon-For-Code`）大致如下：
+部署完成后 `<TARGET>`（例如 `D:\AURIX_VSCode`）大致如下：
 
 ```text
 <TARGET>/
@@ -261,10 +271,12 @@ dir "$env:USERPROFILE\.vscode\extensions\fabtrie.aurix-debugger-*"
 │     ├─ tools/illd_sources.txt      # 参与编译的 iLLD 源文件清单（116 个）
 │     ├─ TC377_Library.ld            # GNU ld 链接脚本（对应原 ADS 的 Lcf_Tasking_Tricore_Tc.lsl）
 │     ├─ trapvec.S                   # CPU0/1/2 trap 向量表
-│     └─ build/                      # 编译产物：app.elf / app.hex / app.map
+│     └─ build/                      # 编译产物：app.elf / app.hex / app.map / obj/
+│        └─ tmp/                     # 编译临时文件（GCC 的 TMP/TEMP/TMPDIR 指向这里）
 ├─ gui/
 │  ├─ infineon_gui.py                # 图形化编译/烧录/复位/会话控制/串口监视器
 │  ├─ run_gui.bat                    # 双击启动 GUI
+│  ├─ README.md                      # 图形界面详细使用说明
 │  └─ requirements-gui.txt           # 可选依赖：pyserial（仅串口监视器需要）
 ├─ deploy/
 │  ├─ deploy.py                      # 一键部署脚本
@@ -288,7 +300,7 @@ dir "$env:USERPROFILE\.vscode\extensions\fabtrie.aurix-debugger-*"
    - 自动连接 → 烧录 `build\app.hex` → 停在入口（当前配置 `stopOnEntry: true`）；
    - 点顶部调试工具栏的“继续”运行程序，或按 F10 单步；
    - 工具栏上的 **Flash Target** 是重新烧录，**Reset** 是复位。
-6. 不想用 VS Code 调试时：双击 `<TARGET>\gui\run_gui.bat`，用图形界面点“编译 / 烧录并运行 / 暂停 / 继续 / 串口监视器”。
+6. 不想用 VS Code 调试时：双击 `<TARGET>\gui\run_gui.bat`，用图形界面点“编译 / 烧录运行 / 暂停 / 继续 / 串口监视器”。
 
 > 现在没有探头的话：第 5 步会在连接时报 `Examination failed: TAS: no device connected`，属正常；先把第 3 步和 GUI 玩通，等探头到了再验证烧录。
 
@@ -479,10 +491,10 @@ GUI 点 **“编译”** 对应普通编译；点 **“清理”** 会先删除 
 
 1. 双击 `<TARGET>\gui\run_gui.bat`；
 2. 确认工程是 `<TARGET>\projects\MyTc377App`；
-3. 点 **“烧录并运行”**（烧录后运行）或 **“烧录并暂停”**（烧录后停在入口）：
+3. 点 **“烧录运行”**（烧录后运行）或 **“烧录暂停”**（烧录后停在入口）：
    - GUI 会自动启动 `aurix-hub` 调试服务、按 `launch.json` 读取 `device` / `debug\my_board.cfg` / `build\app.hex` / `build\app.elf`，通过 REST 接口打开会话并烧录；
    - 没有探头时日志会报 `TAS: no device connected` 并给出提示，属正常。
-4. 也可以点 **“编译并烧录”** 一次完成编译+烧录（改完代码常用）。
+4. 也可以点 **“编译+烧录”** 一次完成编译+烧录（改完代码常用）。
 
 ### 3.6.5 空白芯片首次启动：BMHD / UCB 注意事项（重要）
 
@@ -543,7 +555,7 @@ suspend add cores
 
 ### 3.7.3 用 GUI 做基础调试控制
 
-GUI 适合日常“编译 → 烧录 → 复位/运行/暂停/单步/看串口”，**完整断点/变量/外设调试请用 VS Code**（两者共享同一套调试服务，但**同一探头不能同时开两个会话**；用 VS Code 前先点 GUI 的“关闭调试会话”）。
+GUI 适合日常“编译 → 烧录 → 复位/运行/暂停/单步/看串口”，**完整断点/变量/外设调试请用 VS Code**（两者共享同一套调试服务，但**同一探头不能同时开两个会话**；用 VS Code 前先点 GUI 的“关闭会话”）。
 
 ### 3.7.4 串口打印辅助调试
 
@@ -551,6 +563,10 @@ GUI 适合日常“编译 → 烧录 → 复位/运行/暂停/单步/看串口�
 - 在代码里用 `printf`/`debug_...` 输出；接 USB-TTL 到这两个引脚和 GND，用 GUI 的串口监视器或逐飞助手/任意串口助手查看。
 
 ## 3.8 图形界面（Infineon GUI）怎么用
+
+> 详细的图形界面使用说明（每个按钮、自动识别规则、串口自动检测、CLI 参数、常见问题）见 [gui/README.md](gui/README.md)。
+>
+> GUI 会自动识别工程、工具链、DAS/TAS、VS Code 扩展、调试探头和串口端口；目标路径由用户提供或默认使用仓库所在目录，仓库内不包含任何个人路径。
 
 启动方式：
 
@@ -560,28 +576,29 @@ GUI 适合日常“编译 → 烧录 → 复位/运行/暂停/单步/看串口�
 
 界面区域：
 
-1. **工程**：显示当前工程文件夹；可“浏览…”切换、“应用/打开”、“打开 VS Code”、“打开文件夹”。
+1. **工程**：显示当前工程文件夹；启动时若保存的路径无效/不存在会自动搜索有效工程；可“浏览…”切换、“自动检测”、“应用”（或回车）、“打开 VS Code”。
 2. **环境与目标芯片**：
    - “调试芯片”下拉框：选择 `TC33x`…`TC39x`，会自动写入 `.vscode\launch.json` 的 `device`；
-   - 环境状态：编译器、DAS/TAS、调试服务 `aurix-hub`、VS Code 扩展、调试探头、Python；
-   - “刷新环境”重新检测。
+   - 环境状态：左右两列显示编译器、DAS/TAS、调试服务 `aurix-hub`、VS Code 扩展、调试探头、Python，长文本自动换行；
+   - “刷新环境”重新检测；自动识别规则见 [gui/README.md](gui/README.md) 第 5 节。
 3. **操作按钮**：
 
 | 按钮 | 作用 |
 |---|---|
-| 编译 (Ctrl+Shift+B) | 运行 `python tools/build.py` |
-| 清理 | 清理目标文件后重新编译（`build.py clean`） |
-| 编译并烧录 | 先编译，再烧录并运行 |
-| 烧录并运行 | 通过 `aurix-hub` 打开会话/烧录 `flashFiles`，复位后运行 |
-| 烧录并暂停 | 烧录后停在复位入口（可用于观察/单步/看寄存器） |
-| 复位并运行 | 对当前会话复位后运行 |
-| 复位并暂停 | 复位后停在复位向量 |
-| 暂停 | 暂停所有运行中的内核 |
-| 继续运行 | 继续所有暂停的内核 |
-| 单步 | 对第一个暂停的内核执行一条指令 |
-| 关闭调试会话 | 关闭 GUI 打开的会话（释放探头，供 VS Code 使用） |
-| 打开串口监视器 | 选 COM 口、波特率，收发串口数据 |
+| 自动检测 | 自动搜索有效工程并保存到用户配置（`%APPDATA%\InfineonForCode\gui_config.json`） |
+| 应用 | 应用手动输入的工程路径（回车同效） |
 | 打开 VS Code | 用 VS Code 打开当前工程文件夹 |
+| 刷新环境 | 重新自动识别编译器、DAS/TAS、调试服务、扩展、探头 |
+| 编译 | 运行 `python tools/build.py` 增量编译（快捷键 Ctrl+Shift+B） |
+| 清理 | 清理目标文件后全量编译（`build.py clean`，保留 `build/tmp`） |
+| 编译+烧录 | 先编译，再烧录并复位运行 |
+| 烧录运行 | 通过 `aurix-hub` 打开会话/烧录 `flashFiles`，复位后运行 |
+| 烧录暂停 | 烧录后停在复位入口（可用于观察/单步/看寄存器） |
+| 复位运行 / 复位暂停 | 对当前会话复位后运行 / 停在复位向量 |
+| 暂停 / 继续 / 单步 | 暂停内核 / 继续运行 / 对暂停的内核单步一条指令 |
+| 关闭会话 | 关闭 GUI 打开的会话（释放探头，供 VS Code 使用） |
+| 串口监视器 | 打开串口监视器窗口：自动识别 COM 口（优先 USB 串口、蓝牙靠后）、每 1.5 秒刷新、可收发 |
+| 操作（分组） | 以上按钮都在“操作”区；也可用命令面板/CLI 操作，详见 [gui/README.md](gui/README.md) |
 
 4. **输出日志**：显示编译/烧录/调试服务的输出与错误；错误会用红色标出。
 5. **底部状态栏**：当前任务进度、会话状态（会话是否 running、launch 阶段、各内核状态/PC）。
@@ -591,6 +608,7 @@ GUI 适合日常“编译 → 烧录 → 复位/运行/暂停/单步/看串口�
 - GUI 通过 `aurix-hub`（默认 `http://127.0.0.1:3001`）操作；没装扩展时无法烧录/调试（会提示先安装 `AURIX Debugger`）。
 - GUI 打开的会话带 `owner_pid`，GUI 退出时浏览器/系统会自动关闭会话；
 - 串口监视器需要 `pyserial`（可选）：`pip install pyserial`（或 `pip install -r gui\requirements-gui.txt`）；没装只影响串口监视器，其他功能正常。
+- 编译临时文件统一放在 `<工程>\build\tmp`（`build.py`、GUI 和 `deploy.py` 都会把 `TMP/TEMP/TMPDIR` 指向它），不依赖系统 Temp 目录权限；详见 [gui/README.md](gui/README.md) 第 9 节。
 - GUI 也有命令行模式，适合脚本/AI 调用：
   ```powershell
   python gui\infineon_gui.py --check
@@ -607,7 +625,7 @@ GUI 适合日常“编译 → 烧录 → 复位/运行/暂停/单步/看串口�
 ## 3.9 串口调试 / 串口监视器
 
 - 接线：USB-TTL 的 RX 接板子 `P14_0`（UART0 TX），TX 接 `P14_1`（UART0 RX），GND 共地。若你的程序改了 debug 串口，按 `zf_common_debug.h` 里的 `DEBUG_UART_*` 定义接线/波特率。
-- GUI：点“打开串口监视器” → 选 COM 口 → 波特率 115200 → 打开串口；收到的数据会滚动显示；底部可发送一行文本（自动加 `\r\n`）。
+- GUI：点“串口监视器”会自动列出 COM 口及描述并推荐 USB 串口（优先 USB/FTDI/CP210/CH340 等，蓝牙端口排后），每 1.5 秒自动刷新：未手动选择时新端口出现自动选中、手动选择后不被新端口覆盖，当前端口断开时取消选择并提示；也可点“自动识别端口”重新扫描，选择结果会记住。确认波特率 115200 后打开串口；收到的数据会滚动显示；底部可发送一行文本（自动加 `\r\n`）。
 - 也可用逐飞助手、SSCOM、PuTTY 等串口工具。
 - 使用串口监视器时不要同时用其他软件占用同一 COM 口。
 
@@ -617,14 +635,14 @@ GUI 适合日常“编译 → 烧录 → 复位/运行/暂停/单步/看串口�
 |---|---|---|---|
 | 编译 | `Ctrl+Shift+B` | “编译” | `python tools\build.py` |
 | 全量清理编译 | 任务/终端 | “清理” | `python tools\build.py clean` |
-| 烧录并运行 | `F5`（`enableFlashing: true`） | “烧录并运行”/“编译并烧录” | `python gui\infineon_gui.py --flash` |
-| 烧录并暂停 | 改 `stopOnEntry` 后 F5 | “烧录并暂停” | `python gui\infineon_gui.py --flash --halt` |
-| 继续/暂停/单步 | 顶部调试工具栏（F5/F6/F10/F11） | “继续运行/暂停/单步” | `--resume` / `--halt` / `--step` |
-| 复位 | 调试工具栏 Reset | “复位并运行/复位并暂停” | `--reset run` / `--reset halt` |
-| 重新烧录 | 调试工具栏 **Flash Target** | “烧录并…” | `--flash` |
+| 烧录并运行 | `F5`（`enableFlashing: true`） | “烧录运行”/“编译+烧录” | `python gui\infineon_gui.py --flash` |
+| 烧录并暂停 | 改 `stopOnEntry` 后 F5 | “烧录暂停” | `python gui\infineon_gui.py --flash --halt` |
+| 继续/暂停/单步 | 顶部调试工具栏（F5/F6/F10/F11） | “继续/暂停/单步” | `--resume` / `--halt` / `--step` |
+| 复位 | 调试工具栏 Reset | “复位运行/复位暂停” | `--reset run` / `--reset halt` |
+| 重新烧录 | 调试工具栏 **Flash Target** | “烧录运行/烧录暂停” | `--flash` |
 | 断点/变量/外设/调用堆栈 | 运行和调试侧栏 + 编辑区红点 | （用 VS Code） | — |
 | 环境检查 | — | “刷新环境” | `python gui\infineon_gui.py --check` |
-| 关闭调试会话 | 停止按钮（Shift+F5） | “关闭调试会话” | `--close-session` |
+| 关闭调试会话 | 停止按钮（Shift+F5） | “关闭会话” | `--close-session` |
 
 ## 3.11 常见问题排查（FAQ）
 
@@ -659,16 +677,22 @@ VS Code 没有 AURIX 新建向导；复制 `projects\MyTc377App` 或新建文件
 **Q9：调试/下载按键在哪？**
 - 编译：`Ctrl+Shift+B`（或 GUI “编译”）；
 - 烧录/调试：左侧“运行和调试”（Ctrl+Shift+D）选 `AURIX Debug (TC377)` → F5；调试会话启动后顶部中间工具栏的 **Flash Target**（下载）和 **Reset**；
-- 或 GUI 的“烧录并运行/烧录并暂停/复位/暂停/继续/单步”。
+- 或 GUI 的“烧录运行/烧录暂停/复位/暂停/继续/单步”。
 
 **Q10：GUI 点烧录后 VS Code 里 F5 报 busy/第二个会话被拒绝？**
-同一探头只能有一个会话。先在 GUI 点“关闭调试会话”，再在 VS Code 里 F5；反过来也一样。
+同一探头只能有一个会话。先在 GUI 点“关闭会话”，再在 VS Code 里 F5；反过来也一样。
 
 **Q11：串口监视器说没有 pyserial？**
 执行 `pip install pyserial`（或 `pip install -r <TARGET>\gui\requirements-gui.txt`）后重新打开。
 
 **Q12：`zf_device_config.a` 是什么？为什么没链接？**
 原 ADS 工程链接的 TASKING 静态库，GCC 不能直接链接；E01 例程不需要它。用到摄像头等依赖它的设备时需要重新用 GCC 编译/找源码替代。
+
+**Q13：GUI 或命令行编译报 `Cannot create temporary file in ...\Temp: Permission denied`？**
+新版已把编译临时目录改到 `<工程>\build\tmp`：`build.py` 启动时设置 `TMP/TEMP/TMPDIR`，GUI 的编译按钮和 `deploy.py` 也会设置同样的环境变量，不再依赖系统 Temp 权限。如果仍失败，确认 `<工程>\build` 可写，或删除 `build\tmp` 后重试。
+
+**Q14：GUI 环境区显示找不到编译器/DAS/扩展，或自动检测不到工程？**
+GUI 会自动搜索仓库及其父目录、`deploy_state.json`、`TAS_INSTALL_DIR`、进程 PATH 和注册表 PATH，以及默认的 VS Code 扩展/aurix-hub 位置；也可以“刷新环境”或“自动检测”。详见 [gui/README.md](gui/README.md) 第 5、10 节。
 
 ## 3.12 本仓库对逐飞库做了哪些 GCC 适配
 

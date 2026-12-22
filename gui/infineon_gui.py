@@ -65,15 +65,193 @@ def save_config(cfg: dict) -> None:
         pass
 
 
+def is_valid_project(path):
+    try:
+        p = Path(path)
+        if not p.is_dir():
+            return False
+        return (p / "tools" / "build.py").is_file() or (p / ".vscode" / "launch.json").is_file()
+    except Exception:
+        return False
+
+
+def find_project_candidates():
+    """按优先级搜索本机可用工程：仓库 projects/*、仓库目录、仓库父目录、当前目录。"""
+    out, seen = [], set()
+
+    def add(p):
+        try:
+            rp = Path(p).resolve()
+        except Exception:
+            return
+        key = str(rp).lower()
+        if key in seen or not is_valid_project(rp):
+            return
+        seen.add(key)
+        out.append(rp)
+
+    for base in (ROOT, ROOT.parent, Path.cwd(), Path.cwd().parent):
+        pdir = Path(base) / "projects"
+        try:
+            if pdir.is_dir():
+                for child in sorted(pdir.iterdir()):
+                    add(child)
+        except Exception:
+            pass
+    for p in (ROOT, ROOT.parent, Path.cwd()):
+        add(p)
+    return out
+
+
+def detect_project(cfg=None):
+    cfg = cfg if cfg is not None else load_config()
+    old = cfg.get("project")
+    if old and is_valid_project(old):
+        return Path(old).resolve()
+    cands = find_project_candidates()
+    return cands[0] if cands else None
+
+
+def resolve_project(project=None, cfg=None):
+    cfg = cfg if cfg is not None else load_config()
+    if project and is_valid_project(project):
+        return Path(project).resolve()
+    found = detect_project(cfg)
+    if found:
+        return found
+    if project:
+        return Path(project)
+    return DEFAULT_PROJECT
+
+
+def _registry_path_dirs():
+    if os.name != "nt":
+        return []
+    dirs = []
+    try:
+        import winreg
+        targets = [
+            (winreg.HKEY_CURRENT_USER, "Environment"),
+            (winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+        ]
+        for hive, sub in targets:
+            try:
+                with winreg.OpenKey(hive, sub) as k:
+                    for name in ("Path", "PATH"):
+                        try:
+                            val, _ = winreg.QueryValueEx(k, name)
+                            for part in os.path.expandvars(str(val)).split(";"):
+                                if part.strip():
+                                    dirs.append(part.strip().strip('"'))
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return dirs
+
+
+def _all_path_dirs():
+    out, seen = [], set()
+    raw = os.environ.get("PATH", "").split(os.pathsep) + _registry_path_dirs()
+    for d in raw:
+        d = d.strip().strip('"')
+        if not d:
+            continue
+        key = os.path.normcase(d)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(Path(d))
+    return out
+
+
+def _load_deploy_states():
+    states, seen = [], set()
+    for base in (ROOT, ROOT.parent, Path.cwd(), Path.cwd().parent):
+        try:
+            b = Path(base).resolve()
+        except Exception:
+            continue
+        key = str(b).lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        f = b / "deploy_state.json"
+        if f.is_file():
+            try:
+                data = json.loads(f.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    data["_base"] = str(b)
+                    states.append(data)
+            except Exception:
+                pass
+    return states
+
+
+def _deploy_state_targets():
+    out, seen = [], set()
+    for st in _load_deploy_states():
+        base = Path(st.get("_base", "."))
+        for key in ("target", "project", "_base"):
+            v = st.get(key)
+            if not v:
+                continue
+            p = Path(v)
+            if not p.is_absolute():
+                p = base / p
+            key2 = str(p).lower()
+            if key2 not in seen:
+                seen.add(key2)
+                out.append(p)
+    return out
+
+
+def _bin_has_gcc(d):
+    try:
+        d = Path(d)
+        return (d / "tricore-elf-gcc.exe").is_file() or (d / "tricore-elf-gcc").is_file()
+    except Exception:
+        return False
+
+
 def find_toolchain_bin():
-    for cand in (ROOT / "tricore-gcc-13.4.1" / "bin", ROOT.parent / "tricore-gcc-13.4.1" / "bin"):
-        if (cand / "tricore-elf-gcc.exe").exists():
-            return cand
-    exe = shutil.which("tricore-elf-gcc")
-    if exe:
-        return Path(exe).parent
-    if (ROOT / "tricore-gcc-13.4.1" / "bin").is_dir():
-        return ROOT / "tricore-gcc-13.4.1" / "bin"
+    cands = []
+    env_bin = os.environ.get("TRICORE_GCC_BIN")
+    if env_bin:
+        cands.append(Path(env_bin))
+    bases = [ROOT, ROOT.parent, Path.cwd()]
+    for t in _deploy_state_targets():
+        bases += [t, t.parent]
+    tas = os.environ.get("TAS_INSTALL_DIR")
+    if tas:
+        bases += [Path(tas), Path(tas).parent]
+    for b in bases:
+        try:
+            b = Path(b)
+        except Exception:
+            continue
+        cands.append(b / "tricore-gcc-13.4.1" / "bin")
+        cands.append(b / "bin")
+        try:
+            for d in sorted(b.glob("tricore-gcc-*"), reverse=True):
+                cands.append(d / "bin")
+        except Exception:
+            pass
+    cands += [ROOT / "tricore-gcc-13.4.1" / "bin", ROOT.parent / "tricore-gcc-13.4.1" / "bin"]
+    cands += _all_path_dirs()
+    seen = set()
+    for c in cands:
+        try:
+            key = str(c.resolve()).lower()
+        except Exception:
+            continue
+        if key in seen:
+            continue
+        seen.add(key)
+        if _bin_has_gcc(c):
+            return c
     return None
 
 
@@ -96,18 +274,48 @@ def build_env() -> dict:
 
 def find_das_dir():
     cands = []
+
+    def add(p):
+        if p:
+            cands.append(Path(p))
+
     env_dir = os.environ.get("TAS_INSTALL_DIR")
     if env_dir:
-        cands.append(Path(env_dir))
-    cands += [ROOT / "DAS", ROOT.parent / "DAS"]
+        add(env_dir)
+        add(Path(env_dir) / "DAS")
+    for st in _load_deploy_states():
+        add(st.get("das_dir"))
+    for t in _deploy_state_targets():
+        add(t / "DAS")
+        add(t)
+    add(ROOT / "DAS")
+    add(ROOT.parent / "DAS")
+    for base in (Path.cwd(), Path.cwd().parent):
+        add(base / "DAS")
     if os.name == "nt":
         for pf in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)")):
             if pf:
-                cands.append(Path(pf) / "DAS64")
+                add(Path(pf) / "DAS64")
+                add(Path(pf) / "Infineon" / "DAS")
+                add(Path(pf) / "Infineon" / "DAS64")
+    for d in _all_path_dirs():
+        add(d)
+        if d.name.lower() == "bin":
+            add(d.parent)
+    seen = set()
     for c in cands:
+        try:
+            key = str(c.resolve()).lower()
+        except Exception:
+            continue
+        if key in seen:
+            continue
+        seen.add(key)
         try:
             if (c / "bin" / "tas_server.exe").exists():
                 return c
+            if (c / "tas_server.exe").exists():
+                return c.parent
         except Exception:
             pass
     return None
@@ -115,19 +323,26 @@ def find_das_dir():
 
 def find_hub_exe():
     cands = []
+    w = shutil.which("aurix-hub")
+    if w:
+        cands.append(Path(w))
     local = os.environ.get("LOCALAPPDATA")
     if local:
         cands.append(Path(local) / "aurix-dbg" / "current" / "aurix-hub.exe")
-        ext_globs = [
-            Path(os.environ.get("USERPROFILE", str(Path.home()))) / ".vscode" / "extensions" / "fabtrie.aurix-debugger-*",
-            Path(os.environ.get("USERPROFILE", str(Path.home()))) / ".vscode-insiders" / "extensions" / "fabtrie.aurix-debugger-*",
-        ]
-        for pat in ext_globs:
-            for ext in sorted(glob.glob(str(pat)), reverse=True):
+        try:
+            for p in sorted((Path(local) / "aurix-dbg").glob("*/aurix-hub.exe"), reverse=True):
+                cands.append(p)
+        except Exception:
+            pass
+    home = Path(os.environ.get("USERPROFILE", str(Path.home())))
+    for sub in (".vscode", ".vscode-insiders"):
+        try:
+            for ext in sorted(glob.glob(str(home / sub / "extensions" / "fabtrie.aurix-debugger-*")), reverse=True):
                 cands.append(Path(ext) / "bin" / "aurix-hub.exe")
-    w = shutil.which("aurix-hub")
-    if w:
-        cands.insert(0, Path(w))
+        except Exception:
+            pass
+    for d in _all_path_dirs():
+        cands.append(d / "aurix-hub.exe")
     for c in cands:
         try:
             if c.exists():
@@ -202,36 +417,42 @@ def get_gcc_version():
 
 
 def collect_env_info():
+    """Collect environment status. Strings are kept compact for the 2-column UI."""
     info = {}
-    info["python"] = (True, f"Python {sys.version.split()[0]}  ({sys.executable})")
+    info["python"] = (True, f"Python {sys.version.split()[0]}")
     gcc_ver = get_gcc_version()
     tc = find_toolchain_bin()
     if gcc_ver and tc:
-        info["gcc"] = (True, f"{gcc_ver}  [{tc}]")
+        ver = next((t for t in gcc_ver.split() if t[:1].isdigit() and "." in t), gcc_ver)
+        info["gcc"] = (True, f"tricore-elf-gcc {ver}")
     elif tc:
-        info["gcc"] = (False, f"找到目录但无法运行 tricore-elf-gcc: {tc}")
+        info["gcc"] = (False, "找到目录但无法运行 tricore-elf-gcc")
     else:
-        info["gcc"] = (False, "未找到 tricore-elf-gcc（检查 PATH 或 tricore-gcc-13.4.1 目录）")
+        info["gcc"] = (False, "未找到 tricore-elf-gcc（运行 deploy/deploy.py 或设 PATH/TRICORE_GCC_BIN）")
     das = find_das_dir()
     if das:
         info["das"] = (True, f"DAS/TAS: {das}")
     else:
-        info["das"] = (False, "未找到 DAS（tas_server.exe）；请安装 TAS/DAS 或设置 TAS_INSTALL_DIR")
+        info["das"] = (False, "未找到 DAS（tas_server.exe）；安装 TAS/DAS 或设 TAS_INSTALL_DIR")
     hub = find_hub_exe()
     if hub:
-        info["hub"] = (True, f"aurix-hub: {hub}")
+        info["hub"] = (True, "aurix-hub.exe 已找到")
     else:
-        info["hub"] = (False, "未找到 aurix-hub.exe（安装 VS Code 扩展 AURIX Debugger 后生成）")
+        info["hub"] = (False, "未找到 aurix-hub.exe（需安装 VS Code 扩展 AURIX Debugger）")
     ext = find_vscode_extension()
     if ext:
-        info["ext"] = (True, f"VS Code 扩展: {Path(ext).name}")
+        ver = Path(ext).name.replace("fabtrie.aurix-debugger-", "")
+        for suffix in ("-win32-x64", "-linux-x64", "-darwin-arm64", "-darwin-x64"):
+            if ver.endswith(suffix):
+                ver = ver[: -len(suffix)]
+        info["ext"] = (True, f"AURIX Debugger {ver}")
     else:
         info["ext"] = (False, "未安装 VS Code 扩展 fabtrie.aurix-debugger")
     probes = detect_probe()
     if probes:
-        info["probe"] = (True, "检测到调试探头/设备: " + "; ".join(probes[:3]))
+        info["probe"] = (True, "已检测到探头: " + "; ".join(probes[:2]))
     else:
-        info["probe"] = (False, "未检测到 miniWiggler / DAP 探头（无探头仍可编译，烧录/调试会报 TAS: no device connected）")
+        info["probe"] = (False, "未检测到 miniWiggler/DAP 探头")
     return info
 
 
@@ -437,14 +658,14 @@ def do_flash(project, device, halt=False, logf=print, timeout=300):
         api("POST", f"/api/v1/sessions/{SESSION_NAME}/reset", {"mode": "halt" if halt else "run"}, timeout=30)
     except Exception as e:
         raise RuntimeError(_friendly_error(e))
-    logf("烧录完成，已" + ("暂停在复位入口" if halt else "复位并运行"))
+    logf("烧录完成，已" + ("暂停在复位入口" if halt else "复位运行"))
     return res
 
 
 def do_reset(mode, logf=print):
     ensure_hub(logf)
     if not find_our_session():
-        raise RuntimeError("当前没有 GUI 打开的调试会话，请先点“烧录并运行”。")
+        raise RuntimeError("当前没有 GUI 打开的调试会话，请先点“烧录运行”。")
     acquire_control()
     try:
         api("POST", f"/api/v1/sessions/{SESSION_NAME}/reset", {"mode": mode}, timeout=120)
@@ -460,7 +681,7 @@ def get_targets():
 def do_halt(logf=print):
     ensure_hub(logf)
     if not find_our_session():
-        raise RuntimeError("当前没有 GUI 打开的调试会话，请先点“烧录并运行”。")
+        raise RuntimeError("当前没有 GUI 打开的调试会话，请先点“烧录运行”。")
     acquire_control()
     ts = get_targets()
     done = []
@@ -474,7 +695,7 @@ def do_halt(logf=print):
 def do_resume(logf=print):
     ensure_hub(logf)
     if not find_our_session():
-        raise RuntimeError("当前没有 GUI 打开的调试会话，请先点“烧录并运行”。")
+        raise RuntimeError("当前没有 GUI 打开的调试会话，请先点“烧录运行”。")
     acquire_control()
     ts = get_targets()
     done = []
@@ -491,7 +712,7 @@ def do_resume(logf=print):
 def do_step(logf=print):
     ensure_hub(logf)
     if not find_our_session():
-        raise RuntimeError("当前没有 GUI 打开的调试会话，请先点“烧录并运行”。")
+        raise RuntimeError("当前没有 GUI 打开的调试会话，请先点“烧录运行”。")
     acquire_control()
     ts = get_targets()
     halted = [t for t in ts if t.get("state") == "halted"]
@@ -505,7 +726,7 @@ def do_step(logf=print):
 def close_session(logf=print):
     try:
         api("DELETE", f"/api/v1/sessions/{SESSION_NAME}", timeout=30)
-        logf("已关闭调试会话 infineon-gui")
+        logf("已关闭会话 infineon-gui")
     except Exception as e:
         if "404" in str(e) or "not found" in str(e).lower():
             logf("当前没有 GUI 打开的调试会话")
@@ -522,6 +743,13 @@ def run_build(project, clean=False, logf=print):
             "本 GUI 的编译按钮适用于本仓库自带的工程结构（projects/MyTc377App，含 tools/build.py）。")
     cmd = [sys.executable, str(script)] + (["clean"] if clean else [])
     env = build_env()
+    tmp_dir = (project / "build" / "tmp").resolve()
+    try:
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+    except Exception as e:
+        logf(f"[警告] 无法创建临时目录 {tmp_dir}: {e}")
+    for key in ("TMP", "TEMP", "TMPDIR"):
+        env[key] = str(tmp_dir)
     logf("$ " + " ".join(cmd))
     p = subprocess.Popen(
         cmd, cwd=str(project), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -553,9 +781,23 @@ class App:
         tk, ttk, filedialog, messagebox = _load_tk()
         self.tk, self.ttk, self.filedialog, self.messagebox = tk, ttk, filedialog, messagebox
         self.cfg = load_config()
-        self.project = Path(project or self.cfg.get("project") or DEFAULT_PROJECT)
+        self._auto_detected = False
+        if project:
+            self.project = Path(project).resolve()
+        else:
+            configured = self.cfg.get("project")
+            if configured and is_valid_project(configured):
+                self.project = Path(configured).resolve()
+            else:
+                cands = find_project_candidates()
+                self.project = cands[0] if cands else DEFAULT_PROJECT
+                self._auto_detected = bool(cands)
+                if cands:
+                    self.cfg["project"] = str(self.project)
+                    save_config(self.cfg)
         self.q = queue.Queue()
         self.busy = False
+        self._status_refreshing = False
         self.action_buttons = []
 
         if os.name == "nt":
@@ -566,11 +808,15 @@ class App:
 
         self.root = tk.Tk()
         self.root.title("Infineon AURIX TC3xx 工具箱 — 编译 / 烧录 / 调试")
-        self.root.geometry("1120x760")
-        self.root.minsize(980, 640)
+        self.root.geometry("1220x820")
+        self.root.minsize(1000, 660)
         self._build_style()
         self._build_ui()
         self._load_project_state(initial=True)
+        if self._auto_detected:
+            self.log(f"已自动检测: {self.project}", "ok")
+        elif not is_valid_project(self.project):
+            self.log(f"当前工程路径无效: {self.project}（请点击“自动检测”或“浏览...”重新选择）", "warn")
         if device:
             self.device_var.set(device)
         self.root.after(100, self._drain_queue)
@@ -598,87 +844,129 @@ class App:
         root.columnconfigure(0, weight=1)
         root.rowconfigure(4, weight=1)
 
-        head = ttk.Frame(root, padding=(12, 10, 12, 2))
+        head = ttk.Frame(root, padding=(8, 3, 8, 0))
         head.grid(row=0, column=0, sticky="ew")
-        ttk.Label(head, text="Infineon AURIX TC3xx 工具箱", style="Title.TLabel").pack(side="left")
-        ttk.Label(head, text="  编译 / 烧录 / 复位 / 会话控制 / 串口监视器（独立 GUI，可与 VS Code 配合）",
-                  style="Sub.TLabel").pack(side="left", padx=(6, 0))
+        head.columnconfigure(0, weight=1)
+        ttk.Label(head, text="Infineon AURIX TC3xx 工具箱", style="Title.TLabel").grid(
+            row=0, column=0, sticky="w")
+        ttk.Label(head, text="编译 · 烧录 · 调试 · 串口监视器（独立 GUI，可与 VS Code 配合）",
+                  style="Sub.TLabel").grid(row=1, column=0, sticky="w")
 
         # 项目
-        pf = ttk.LabelFrame(root, text="工程", padding=(10, 6))
-        pf.grid(row=1, column=0, sticky="ew", padx=12, pady=(6, 4))
+        pf = ttk.LabelFrame(root, text="工程", padding=(8, 4))
+        pf.grid(row=1, column=0, sticky="ew", padx=8, pady=(2, 1))
         pf.columnconfigure(1, weight=1)
         ttk.Label(pf, text="工程文件夹:").grid(row=0, column=0, sticky="w")
         self.project_var = tk.StringVar(value=str(self.project))
-        ttk.Entry(pf, textvariable=self.project_var).grid(row=0, column=1, sticky="ew", padx=(6, 6))
-        ttk.Button(pf, text="浏览...", command=self.browse_project).grid(row=0, column=2, padx=2)
-        ttk.Button(pf, text="应用/打开", command=self.apply_project).grid(row=0, column=3, padx=2)
-        ttk.Button(pf, text="打开 VS Code", command=self.open_vscode).grid(row=0, column=4, padx=2)
-        ttk.Button(pf, text="打开文件夹", command=self.open_folder).grid(row=0, column=5, padx=2)
+        self.project_entry = ttk.Entry(pf, textvariable=self.project_var)
+        self.project_entry.grid(row=0, column=1, sticky="ew", padx=(4, 4))
+        self.project_entry.bind("<Return>", lambda _e: self.apply_project())
+        ttk.Button(pf, text="浏览...", width=7, command=self.browse_project).grid(row=0, column=2, padx=1)
+        ttk.Button(pf, text="自动检测", width=8, command=self.auto_detect_project).grid(row=0, column=3, padx=1)
+        ttk.Button(pf, text="应用", width=5, command=self.apply_project).grid(row=0, column=4, padx=1)
+        ttk.Button(pf, text="打开 VS Code", command=self.open_vscode).grid(row=0, column=5, padx=1)
 
         # 环境 + 芯片
-        ef = ttk.LabelFrame(root, text="环境与目标芯片", padding=(10, 6))
-        ef.grid(row=2, column=0, sticky="ew", padx=12, pady=4)
-        ef.columnconfigure(1, weight=1)
-        top = ttk.Frame(ef)
-        top.grid(row=0, column=0, columnspan=2, sticky="ew")
-        ttk.Label(top, text="调试芯片 (launch.json 的 device):").pack(side="left")
+        ef = ttk.LabelFrame(root, text="环境与目标芯片", padding=(8, 4))
+        ef.grid(row=2, column=0, sticky="ew", padx=8, pady=1)
+        ef.columnconfigure(0, weight=1)
+
+        dev_row = ttk.Frame(ef)
+        dev_row.grid(row=0, column=0, sticky="ew")
+        dev_row.columnconfigure(2, weight=1)
+        ttk.Label(dev_row, text="调试芯片:").grid(row=0, column=0, sticky="w")
         self.device_var = tk.StringVar(value="TC37x")
-        self.device_cb = ttk.Combobox(top, textvariable=self.device_var, values=SUPPORTED_DEVICES,
-                                      width=12, state="readonly")
-        self.device_cb.pack(side="left", padx=(6, 6))
+        self.device_cb = ttk.Combobox(dev_row, textvariable=self.device_var, values=SUPPORTED_DEVICES,
+                                      width=10, state="readonly")
+        self.device_cb.grid(row=0, column=1, sticky="w", padx=(4, 6))
         self.device_cb.bind("<<ComboboxSelected>>", self.on_device_change)
-        ttk.Label(top, text="示例工程按 TC377(TC37x) 制作；其他型号需匹配的启动文件/链接脚本/库",
-                  style="Sub.TLabel").pack(side="left", padx=(4, 8))
-        ttk.Button(top, text="刷新环境", command=self.refresh_env_async).pack(side="right")
+        ttk.Button(dev_row, text="刷新环境", command=self.refresh_env_async).grid(row=0, column=3, sticky="e")
+
+        self.device_hint = ttk.Label(
+            ef, text="示例工程适配 TC377(TC37x)；其他型号需匹配的启动文件/链接脚本/库",
+            style="Sub.TLabel", justify="left", wraplength=700)
+        self.device_hint.grid(row=1, column=0, sticky="ew", pady=(1, 0))
+
+        cols = ttk.Frame(ef)
+        cols.grid(row=2, column=0, sticky="ew", pady=(4, 0))
+        cols.columnconfigure(0, weight=1, uniform="envcol")
+        cols.columnconfigure(1, weight=1, uniform="envcol")
+        left_col = ttk.Frame(cols)
+        left_col.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
+        right_col = ttk.Frame(cols)
+        right_col.grid(row=0, column=1, sticky="nsew")
+        for fr in (left_col, right_col):
+            fr.columnconfigure(1, weight=1)
 
         self.env_vars = {}
         self.env_labels = {}
-        keys = ["gcc", "das", "hub", "ext", "probe", "python"]
         titles = {"gcc": "编译器", "das": "DAS/TAS", "hub": "调试服务", "ext": "VS Code 扩展",
                   "probe": "调试探头", "python": "Python"}
-        for i, k in enumerate(keys):
-            r, c = 1 + i // 2, (i % 2) * 2
-            ttk.Label(ef, text=titles[k] + ":").grid(row=r, column=c, sticky="nw", padx=(0 if c == 0 else 12, 4), pady=1)
-            var = tk.StringVar(value="检测中...")
-            lbl = tk.Label(ef, textvariable=var, anchor="w", justify="left", fg="#555555",
-                           font=("Microsoft YaHei UI", 9))
-            lbl.grid(row=r, column=c + 1, sticky="ew", pady=1)
-            self.env_vars[k] = var
-            self.env_labels[k] = lbl
+        groups = (("gcc", "das", "hub"), ("ext", "probe", "python"))
+
+        def _bind_wrap(label):
+            def on_resize(e):
+                new_len = max(80, e.width - 4)
+                try:
+                    if abs(int(float(label.cget("wraplength"))) - new_len) > 1:
+                        label.configure(wraplength=new_len)
+                except Exception:
+                    pass
+            label.bind("<Configure>", on_resize)
+
+        for frame, keys in zip((left_col, right_col), groups):
+            for i, k in enumerate(keys):
+                ttk.Label(frame, text=titles[k] + ":", width=10, anchor="w").grid(
+                    row=i, column=0, sticky="nw", padx=(0, 4))
+                var = tk.StringVar(value="检测中...")
+                lbl = tk.Label(frame, textvariable=var, anchor="w", justify="left", fg="#555555",
+                               font=("Microsoft YaHei UI", 9), wraplength=280, width=1)
+                lbl.grid(row=i, column=1, sticky="ew")
+                self.env_vars[k] = var
+                self.env_labels[k] = lbl
+                _bind_wrap(lbl)
+
+        def _hint_resize(e):
+            new_len = max(200, e.width - 16)
+            try:
+                if abs(int(float(self.device_hint.cget("wraplength"))) - new_len) > 1:
+                    self.device_hint.configure(wraplength=new_len)
+            except Exception:
+                pass
+        ef.bind("<Configure>", _hint_resize)
 
         # 操作按钮
-        bf = ttk.LabelFrame(root, text="操作", padding=(10, 6))
-        bf.grid(row=3, column=0, sticky="ew", padx=12, pady=4)
+        bf = ttk.LabelFrame(root, text="操作（编译快捷键 Ctrl+Shift+B）", padding=(8, 4))
+        bf.grid(row=3, column=0, sticky="ew", padx=8, pady=1)
         for c in range(6):
             bf.columnconfigure(c, weight=1)
 
-        def add_btn(row, col, text, cmd, style_name=None, width=None):
+        def add_btn(row, col, text, cmd, style_name=None):
             b = ttk.Button(bf, text=text, command=cmd, style=style_name or "TButton")
-            b.grid(row=row, column=col, sticky="ew", padx=3, pady=3)
+            b.grid(row=row, column=col, sticky="ew", padx=2, pady=2)
             self.action_buttons.append(b)
             return b
 
-        add_btn(0, 0, "编译 (Ctrl+Shift+B)", lambda: self.start_task("编译", lambda: run_build(self.project, False, self.log)), "Build.TButton")
+        add_btn(0, 0, "编译", lambda: self.start_task("编译", lambda: run_build(self.project, False, self.log)), "Build.TButton")
         add_btn(0, 1, "清理", lambda: self.start_task("清理", lambda: run_build(self.project, True, self.log)))
-        add_btn(0, 2, "编译并烧录", self.action_build_flash, "Flash.TButton")
-        add_btn(0, 3, "烧录并运行", lambda: self.action_flash(False), "Flash.TButton")
-        add_btn(0, 4, "烧录并暂停", lambda: self.action_flash(True), "Flash.TButton")
-        add_btn(0, 5, "打开串口监视器", self.open_serial_monitor)
+        add_btn(0, 2, "编译+烧录", self.action_build_flash, "Flash.TButton")
+        add_btn(0, 3, "烧录运行", lambda: self.action_flash(False), "Flash.TButton")
+        add_btn(0, 4, "烧录暂停", lambda: self.action_flash(True), "Flash.TButton")
+        add_btn(0, 5, "串口监视器", self.open_serial_monitor)
 
-        add_btn(1, 0, "复位并运行", lambda: self.action_session("复位并运行", lambda: do_reset("run", self.log)))
-        add_btn(1, 1, "复位并暂停", lambda: self.action_session("复位并暂停", lambda: do_reset("halt", self.log)))
+        add_btn(1, 0, "复位运行", lambda: self.action_session("复位运行", lambda: do_reset("run", self.log)))
+        add_btn(1, 1, "复位暂停", lambda: self.action_session("复位暂停", lambda: do_reset("halt", self.log)))
         add_btn(1, 2, "暂停", lambda: self.action_session("暂停", lambda: do_halt(self.log)))
-        add_btn(1, 3, "继续运行", lambda: self.action_session("继续运行", lambda: do_resume(self.log)))
+        add_btn(1, 3, "继续", lambda: self.action_session("继续运行", lambda: do_resume(self.log)))
         add_btn(1, 4, "单步", lambda: self.action_session("单步", lambda: do_step(self.log)))
-        add_btn(1, 5, "关闭调试会话", lambda: self.action_session("关闭调试会话", lambda: close_session(self.log)))
+        add_btn(1, 5, "关闭会话", lambda: self.action_session("关闭会话", lambda: close_session(self.log)))
 
         # 日志
-        lf = ttk.LabelFrame(root, text="输出日志", padding=(8, 4))
-        lf.grid(row=4, column=0, sticky="nsew", padx=12, pady=4)
+        lf = ttk.LabelFrame(root, text="输出日志", padding=(6, 2))
+        lf.grid(row=4, column=0, sticky="nsew", padx=8, pady=1)
         lf.columnconfigure(0, weight=1)
         lf.rowconfigure(0, weight=1)
-        self.log_text = tk.Text(lf, wrap="word", height=14, bg="#111418", fg="#d6d6d6",
+        self.log_text = tk.Text(lf, wrap="word", height=4, bg="#111418", fg="#d6d6d6",
                                 insertbackground="white", font=("Consolas", 9),
                                 state="disabled", relief="flat")
         self.log_text.grid(row=0, column=0, sticky="nsew")
@@ -692,11 +980,11 @@ class App:
         self.log_text.tag_configure("info", foreground="#d6d6d6")
 
         # 状态栏
-        sf = ttk.Frame(root, padding=(12, 2, 12, 8))
+        sf = ttk.Frame(root, padding=(8, 1, 8, 2))
         sf.grid(row=5, column=0, sticky="ew")
         sf.columnconfigure(1, weight=1)
-        self.progress = ttk.Progressbar(sf, mode="indeterminate", length=140)
-        self.progress.grid(row=0, column=0, sticky="w", padx=(0, 8))
+        self.progress = ttk.Progressbar(sf, mode="indeterminate", length=120)
+        self.progress.grid(row=0, column=0, sticky="w", padx=(0, 6))
         self.status_var = tk.StringVar(value="就绪")
         ttk.Label(sf, textvariable=self.status_var).grid(row=0, column=1, sticky="w")
         self.session_var = tk.StringVar(value="调试会话: 未连接")
@@ -708,6 +996,7 @@ class App:
         dev = launch.get("device") or self.cfg.get("device") or "TC37x"
         if dev not in SUPPORTED_DEVICES:
             dev = "TC37x"
+        self._applied_device = dev
         self.device_var.set(dev)
         self.device_cb.configure(values=SUPPORTED_DEVICES)
         if not initial:
@@ -715,17 +1004,51 @@ class App:
             self.log(f"launch.json device = {dev}", "info")
 
     def browse_project(self):
+        if self.busy:
+            self.status_var.set("正在执行任务，请等待完成后再切换工程")
+            return
         d = self.filedialog.askdirectory(initialdir=str(self.project), title="选择 Infineon 工程文件夹")
         if d:
             self.project_var.set(d)
             self.apply_project()
 
+    def auto_detect_project(self):
+        if self.busy:
+            self.status_var.set("正在执行任务，请等待完成后再切换工程")
+            return
+        cands = find_project_candidates()
+        if not cands:
+            self.messagebox.showwarning(
+                "未找到工程",
+                "未在仓库 projects/、仓库目录、仓库父目录或当前目录找到有效工程"
+                "（需包含 tools/build.py 或 .vscode/launch.json）。\n请用“浏览...”手动选择工程文件夹。")
+            self.log("自动检测失败：未找到有效工程", "warn")
+            return
+        p = cands[0]
+        self.project_var.set(str(p))
+        self.project = p
+        self.cfg["project"] = str(p)
+        save_config(self.cfg)
+        self._load_project_state()
+        self.refresh_env_async()
+        self.refresh_session_status_async()
+        self.log(f"自动检测到工程: {p}", "ok")
+        self.messagebox.showinfo("自动检测", f"已自动检测并选择工程:\n{p}")
+
     def apply_project(self):
+        if self.busy:
+            self.status_var.set("正在执行任务，请等待完成后再切换工程")
+            return
         p = Path(self.project_var.get().strip())
         if not p.exists() or not p.is_dir():
             self.messagebox.showerror("路径错误", f"文件夹不存在:\n{p}")
             return
         self.project = p.resolve()
+        if not is_valid_project(self.project):
+            self.log(f"警告：{self.project} 缺少 tools/build.py 或 .vscode/launch.json，可能不是本仓库的工程结构", "warn")
+            self.messagebox.showwarning(
+                "工程可能无效",
+                f"{self.project}\n缺少 tools/build.py 或 .vscode/launch.json。\n编译/烧录功能可能不可用。")
         self.cfg["project"] = str(self.project)
         save_config(self.cfg)
         self._load_project_state()
@@ -733,6 +1056,14 @@ class App:
         self.refresh_session_status_async()
 
     def on_device_change(self, _event=None):
+        if self.busy:
+            # revert visual selection; do not let a running task pick up a different chip
+            try:
+                self.device_var.set(getattr(self, "_applied_device", "TC37x"))
+            except Exception:
+                pass
+            self.status_var.set("正在执行任务，请等待完成后再切换芯片")
+            return
         dev = self.device_var.get()
         self.cfg["device"] = dev
         save_config(self.cfg)
@@ -750,6 +1081,7 @@ class App:
             if changed:
                 lp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
                 self.log(f"已把 .vscode/launch.json 的 device 更新为 {dev}", "ok")
+                self._applied_device = dev
                 if dev != "TC37x":
                     self.log("注意：当前示例工程的链接脚本/启动代码/逐飞库按 TC377(TC37x) 制作；"
                              "更换芯片型号后还必须使用对应芯片的启动文件、链接脚本和库，否则无法正常启动。", "warn")
@@ -859,15 +1191,19 @@ class App:
 
     # ------------------------------------------------------------- 按钮动作 --
     def action_build_flash(self):
+        project = self.project
+        device = self.device_var.get()
         def job():
-            run_build(self.project, False, self.log)
-            return do_flash(self.project, self.device_var.get(), halt=False, logf=self.log)
-        self.start_task("编译并烧录", job)
+            run_build(project, False, self.log)
+            return do_flash(project, device, halt=False, logf=self.log)
+        self.start_task("编译+烧录", job)
 
     def action_flash(self, halt):
-        label = "烧录并暂停" if halt else "烧录并运行"
+        project = self.project
+        device = self.device_var.get()
+        label = "烧录暂停" if halt else "烧录运行"
         def job():
-            return do_flash(self.project, self.device_var.get(), halt=halt, logf=self.log)
+            return do_flash(project, device, halt=halt, logf=self.log)
         self.start_task(label, job)
 
     def action_session(self, label, fn):
@@ -875,11 +1211,15 @@ class App:
 
     # ------------------------------------------------------------- 会话状态 --
     def refresh_session_status_async(self):
+        if self._status_refreshing:
+            return
+        self._status_refreshing = True
+
         def work():
             try:
                 sess = find_our_session()
                 if not sess:
-                    self.q.put(("session", "调试会话: 未连接（点“烧录并运行”开始）"))
+                    self.q.put(("session", "调试会话: 未连接（点“烧录运行”开始）"))
                     return
                 state = sess.get("state", "?")
                 launch = sess.get("launch") or {}
@@ -901,6 +1241,8 @@ class App:
                 self.q.put(("session", "调试会话: " + " | ".join(parts)))
             except Exception as e:
                 self.q.put(("session", "调试会话: 状态读取失败 " + str(e)[:80]))
+            finally:
+                self.q.put(("status_refresh_done",))
         threading.Thread(target=work, daemon=True).start()
 
     def _poll_session(self):
@@ -924,6 +1266,8 @@ class App:
                         pass
                 elif kind == "session":
                     self.session_var.set(item[1])
+                elif kind == "status_refresh_done":
+                    self._status_refreshing = False
         except queue.Empty:
             pass
         self.root.after(100, self._drain_queue)
@@ -932,19 +1276,60 @@ class App:
     def show_help(self):
         self.messagebox.showinfo(
             "使用帮助",
-            "1. 选择工程：默认是仓库自带的 projects/MyTc377App。\n"
-            "2. 编译：点“编译”或按 Ctrl+Shift+B（需要 Tools/build.py，首次全量约 75 秒）。\n"
-            "3. 烧录：插好 miniWiggler 并给板子上电，点“烧录并运行”。\n"
+            "1. 工程：启动时自动检测（优先使用已保存且有效的工程）；也可点“自动检测”或“浏览...”切换。\n"
+            "2. 编译：点“编译”或按 Ctrl+Shift+B（需要 tools/build.py，首次全量约 75 秒）。\n"
+            "   编译临时文件固定放在 build/tmp，不依赖系统 Temp 目录权限。\n"
+            "3. 烧录：插好 miniWiggler 并给板子上电，点“烧录运行”。\n"
             "   没有探头会报 TAS: no device connected，这是正常现象。\n"
-            "4. 调试：点“烧录并暂停”后可用 暂停/继续/单步/复位；\n"
+            "4. 调试：点“烧录暂停”后可用 暂停/继续/单步/复位；\n"
             "   要打断点、看变量/寄存器，请关闭 GUI 会话后用 VS Code 的 F5 调试。\n"
             "5. 芯片：在“调试芯片”下拉框选择，会写入 .vscode/launch.json 的 device。\n"
             "   示例工程只针对 TC377(TC37x)；其他型号需要匹配的启动文件/链接脚本/库。\n"
-            "6. 串口：点“打开串口监视器”，选 COM 口和波特率（逐飞 debug 串口默认 UART0/P14.0/P14.1，115200）。\n"
-            "7. GUI 会话与 VS Code 调试会话不能同时占用同一个探头；用 VS Code 调试前先点“关闭调试会话”。"
+            "6. 串口：点“串口监视器”，会自动列出并推荐 USB 串口（逐飞 debug 串口默认 UART0/P14.0/P14.1，115200），\n"
+            "   插拔串口每 1.5 秒自动刷新；也可点“自动识别端口”。\n"
+            "7. 环境：编译器、DAS/TAS、aurix-hub、VS Code 扩展、探头均自动识别，点“刷新环境”可重新检测。\n"
+            "8. GUI 会话与 VS Code 调试会话不能同时占用同一个探头；用 VS Code 调试前先点“关闭会话”。"
         )
 
     # ----------------------------------------------------------- 串口监视器 --
+    @staticmethod
+    def _scan_serial_ports(serial_tools):
+        """Enumerate serial ports. Accepts serial.tools.list_ports (or serial.tools)."""
+        lp = getattr(serial_tools, "list_ports", serial_tools)
+
+        def rank(text):
+            text = text.lower()
+            if any(k in text for k in ("bluetooth", "蓝牙", "bthenum", "bth")):
+                return 90
+            if any(k in text for k in ("usb", "serial", "ftdi", "cp210", "ch340", "ch341",
+                                       "ch343", "stm32", "silicon labs", "cdc", "acm", "uart", "infineon")):
+                return 10
+            return 50
+
+        items = []
+        try:
+            raw = list(lp.comports())
+        except Exception:
+            raw = []
+        for p in raw:
+            dev = str(getattr(p, "device", "") or "").strip()
+            if not dev:
+                continue
+            desc = str(getattr(p, "description", "") or "").strip()
+            hwid = str(getattr(p, "hwid", "") or "").strip()
+            if desc.lower() in ("n/a", "n/a (n/a)"):
+                desc = ""
+            extra = " ".join(x for x in (desc, getattr(p, "manufacturer", "") or "", hwid) if x)
+            display = f"{dev} — {desc}" if desc else dev
+            items.append({
+                "device": dev,
+                "desc": desc or "无描述",
+                "display": display,
+                "rank": rank(extra),
+            })
+        items.sort(key=lambda x: (x["rank"], x["device"]))
+        return items
+
     def open_serial_monitor(self):
         tk, ttk = self.tk, self.ttk
         try:
@@ -953,71 +1338,233 @@ class App:
         except Exception:
             self.messagebox.showinfo(
                 "串口监视器需要 pyserial",
-                "当前 Python 未安装 pyserial。\n请在终端执行：\n    pip install pyserial\n然后重新打开串口监视器。")
+                "当前 Python 未安装 pyserial。\n请在终端执行：\n    pip install pyserial\n然后重新串口监视器。")
             return
-        try:
-            ports = [p.device for p in serial.tools.list_ports.comports()]
-        except Exception:
-            ports = []
         win = tk.Toplevel(self.root)
         win.title("串口监视器")
-        win.geometry("760x520")
         win.transient(self.root)
-        top = ttk.Frame(win, padding=8)
-        top.pack(fill="x")
-        ttk.Label(top, text="串口:").pack(side="left")
-        port_var = tk.StringVar(value=self.cfg.get("serial_port") or (ports[0] if ports else ""))
-        port_cb = ttk.Combobox(top, textvariable=port_var, values=ports, width=14)
-        port_cb.pack(side="left", padx=(4, 8))
+        win.columnconfigure(0, weight=1)
+        win.rowconfigure(2, weight=1)
 
-        def refresh_ports():
-            try:
-                ps = [p.device for p in serial.tools.list_ports.comports()]
-            except Exception:
-                ps = []
-            port_cb.configure(values=ps)
-            if ps and not port_var.get():
-                port_var.set(ps[0])
-        ttk.Button(top, text="刷新", command=refresh_ports).pack(side="left", padx=2)
-        ttk.Label(top, text="波特率:").pack(side="left", padx=(8, 0))
+        ctrl = ttk.Frame(win, padding=(8, 8, 8, 2))
+        ctrl.grid(row=0, column=0, sticky="ew")
+        ctrl.columnconfigure(1, weight=1)
+        ttk.Label(ctrl, text="串口:").grid(row=0, column=0, sticky="w")
+        port_var = tk.StringVar(value="")
+        port_cb = ttk.Combobox(ctrl, textvariable=port_var, values=[], width=24)
+        port_cb.grid(row=0, column=1, sticky="ew", padx=(4, 8))
+        ttk.Label(ctrl, text="波特率:").grid(row=0, column=2, sticky="w")
         baud_var = tk.StringVar(value=str(self.cfg.get("serial_baud") or "115200"))
-        ttk.Combobox(top, textvariable=baud_var, values=["9600", "57600", "115200", "230400", "460800", "921600"],
-                     width=9).pack(side="left", padx=(4, 8))
-        open_btn = ttk.Button(top, text="打开串口")
-        open_btn.pack(side="left", padx=2)
-        ttk.Button(top, text="清空", command=lambda: txt.configure(state="normal") or txt.delete("1.0", "end") or txt.configure(state="disabled")).pack(side="left", padx=2)
+        ttk.Combobox(ctrl, textvariable=baud_var,
+                     values=["9600", "57600", "115200", "230400", "460800", "921600"],
+                     width=8).grid(row=0, column=3, sticky="w", padx=(4, 8))
+        open_btn = ttk.Button(ctrl, text="打开串口")
+        open_btn.grid(row=0, column=4, sticky="e")
 
-        txt = tk.Text(win, wrap="word", bg="#111418", fg="#d6d6d6", font=("Consolas", 10), state="disabled")
-        txt.pack(fill="both", expand=True, padx=8, pady=4)
-        bottom = ttk.Frame(win, padding=8)
-        bottom.pack(fill="x")
+        btn_row = ttk.Frame(ctrl)
+        btn_row.grid(row=1, column=0, columnspan=5, sticky="ew", pady=(6, 0))
+        ttk.Button(btn_row, text="自动识别端口", command=lambda: auto_detect_port(True)).pack(side="left", padx=(0, 4))
+        ttk.Button(btn_row, text="刷新", command=lambda: manual_refresh()).pack(side="left", padx=4)
+        ttk.Button(btn_row, text="清空", command=lambda: clear_text()).pack(side="left", padx=4)
+
+        info_var = tk.StringVar(value="正在检测串口...")
+        info_label = ttk.Label(win, textvariable=info_var, foreground="#555555", justify="left", wraplength=900)
+        info_label.grid(row=1, column=0, sticky="ew", padx=8, pady=(2, 0))
+
+        text_frame = ttk.Frame(win, padding=(8, 4))
+        text_frame.grid(row=2, column=0, sticky="nsew")
+        text_frame.columnconfigure(0, weight=1)
+        text_frame.rowconfigure(0, weight=1)
+        txt = tk.Text(text_frame, wrap="word", height=10, width=60, bg="#111418", fg="#d6d6d6",
+                      insertbackground="white", font=("Consolas", 10), state="disabled")
+        txt.grid(row=0, column=0, sticky="nsew")
+        sb = ttk.Scrollbar(text_frame, orient="vertical", command=txt.yview)
+        sb.grid(row=0, column=1, sticky="ns")
+        txt.configure(yscrollcommand=sb.set)
+
+        bottom = ttk.Frame(win, padding=(8, 2, 8, 8))
+        bottom.grid(row=3, column=0, sticky="ew")
+        bottom.columnconfigure(1, weight=1)
         send_var = tk.StringVar()
-        ttk.Label(bottom, text="发送:").pack(side="left")
+        ttk.Label(bottom, text="发送:").grid(row=0, column=0, sticky="w")
         send_entry = ttk.Entry(bottom, textvariable=send_var)
-        send_entry.pack(side="left", fill="x", expand=True, padx=6)
+        send_entry.grid(row=0, column=1, sticky="ew", padx=6)
         send_btn = ttk.Button(bottom, text="发送(换行)")
-        send_btn.pack(side="left")
+        send_btn.grid(row=0, column=2, sticky="e")
 
-        state = {"ser": None, "thread": None, "running": False}
+        win.update_idletasks()
+        rw = max(900, win.winfo_reqwidth() + 20)
+        rh = max(620, min(win.winfo_reqheight() + 30, 900))
+        sw = win.winfo_screenwidth()
+        sh = win.winfo_screenheight()
+        win.geometry(f"{min(rw, max(860, sw - 80))}x{min(rh, max(540, sh - 100))}")
+        win.minsize(820, 520)
+
+        state = {
+            "ser": None, "thread": None, "running": False, "ports": [], "by_display": {},
+            "after_id": None, "drain_id": None, "known": set(), "closed": False,
+            "manual": False, "q": queue.Queue(),
+        }
+
+        def set_info(msg):
+            info_var.set(msg)
 
         def append(s):
+            if state["closed"] or not win.winfo_exists():
+                return
             txt.configure(state="normal")
             txt.insert("end", s)
             txt.see("end")
             txt.configure(state="disabled")
 
-        def reader():
-            ser = state["ser"]
+        def clear_text():
+            txt.configure(state="normal")
+            txt.delete("1.0", "end")
+            txt.configure(state="disabled")
+
+        def selected_device():
+            v = port_var.get().strip()
+            if v in state["by_display"]:
+                return state["by_display"][v]["device"]
+            return v.split(" — ")[0].strip() if v else ""
+
+        def populate(items):
+            state["ports"] = items
+            state["by_display"] = {it["display"]: it for it in items}
+            port_cb.configure(values=[it["display"] for it in items])
+
+        def select_device(dev):
+            for it in state["ports"]:
+                if it["device"].lower() == str(dev).lower():
+                    port_var.set(it["display"])
+                    return it
+            port_var.set("")
+            return None
+
+        def remember(dev, save=True):
+            if dev and self.cfg.get("serial_port") != dev:
+                self.cfg["serial_port"] = dev
+                if save:
+                    save_config(self.cfg)
+
+        def scan_now():
+            return self._scan_serial_ports(serial.tools.list_ports)
+
+        def auto_detect_port(manual=True):
+            new = scan_now()
+            populate(new)
+            state["known"] = {it["device"] for it in new}
+            state["manual"] = False
+            if not new:
+                port_var.set("")
+                set_info("未检测到任何串口；插入 USB 串口后会自动识别")
+                if manual:
+                    self.messagebox.showinfo(
+                        "自动识别端口",
+                        "未检测到任何串口。\n请检查 USB 转串口线是否插好、驱动是否安装。", parent=win)
+                return None
+            best = new[0]
+            select_device(best["device"])
+            remember(best["device"])
+            set_info(f"自动识别端口: 已选择 {best['device']} — {best['desc']}")
+            return best
+
+        def on_port_selected(_event=None):
+            state["manual"] = True
+            dev = selected_device()
+            it = state["by_display"].get(port_var.get())
+            if dev and it:
+                remember(dev)
+                set_info(f"当前串口: {it['device']} — {it['desc']}（手动选择）")
+
+        def manual_refresh():
+            new = scan_now()
+            populate(new)
+            state["known"] = {it["device"] for it in new}
+            current = selected_device()
+            if current and select_device(current):
+                it = state["by_display"].get(port_var.get())
+                set_info(f"已刷新串口列表，当前: {it['device']} — {it['desc']}")
+            elif new:
+                best = new[0]
+                select_device(best["device"])
+                state["manual"] = False
+                set_info(f"已刷新并自动选择推荐串口: {best['device']} — {best['desc']}")
+            else:
+                port_var.set("")
+                set_info("未检测到任何串口；插入 USB 串口后会自动识别")
+
+        def poll_ports():
+            if state["closed"] or not win.winfo_exists():
+                return
+            try:
+                new = scan_now()
+            except Exception:
+                new = []
+            devices = {it["device"] for it in new}
+            old = state["known"]
+            if devices != old:
+                new_devs = [it for it in new if it["device"] not in old]
+                current = selected_device()
+                populate(new)
+                state["known"] = devices
+                if current and current not in devices:
+                    port_var.set("")
+                    state["manual"] = False
+                    set_info(f"串口 {current} 已断开，已取消选择；请重新插入或点“自动识别端口”")
+                elif current and current in devices:
+                    select_device(current)
+                    if new_devs:
+                        set_info(f"检测到新串口: {new_devs[0]['display']}（已保留当前选择 {current}）")
+                elif new:
+                    if new_devs and not state["manual"]:
+                        pick = sorted(new_devs, key=lambda x: (x["rank"], x["device"]))[0]
+                        select_device(pick["device"])
+                        set_info(f"检测到新串口并自动选中: {pick['device']} — {pick['desc']}")
+                    elif not state["manual"]:
+                        pick = new[0]
+                        select_device(pick["device"])
+                        set_info(f"检测到串口并自动选择: {pick['device']} — {pick['desc']}")
+                else:
+                    port_var.set("")
+                    set_info("未检测到任何串口；插入 USB 串口后会自动识别")
+            state["after_id"] = win.after(1500, poll_ports)
+
+        def reader(ser):
+            # worker thread: never touch Tk widgets directly; post to queue
             while state["running"] and ser is not None:
                 try:
                     data = ser.readline()
                     if data:
-                        append(data.decode("utf-8", errors="replace"))
+                        state["q"].put(("data", data.decode("utf-8", errors="replace")))
                 except Exception as e:
-                    append(f"\n[串口读取错误] {e}\n")
-                    state["running"] = False
+                    state["q"].put(("err", f"\n[串口读取错误] {e}\n"))
                     break
-            win.after(0, lambda: open_btn.configure(text="打开串口"))
+            state["q"].put(("closed", None))
+
+        def drain_serial():
+            if state["closed"] or not win.winfo_exists():
+                return
+            try:
+                while True:
+                    kind, payload = state["q"].get_nowait()
+                    if kind == "data":
+                        append(payload)
+                    elif kind == "err":
+                        append(payload)
+                    elif kind == "closed":
+                        if state["running"]:
+                            state["running"] = False
+                            try:
+                                if state["ser"]:
+                                    state["ser"].close()
+                            except Exception:
+                                pass
+                            state["ser"] = None
+                            open_btn.configure(text="打开串口")
+            except queue.Empty:
+                pass
+            state["drain_id"] = win.after(50, drain_serial)
 
         def toggle():
             if state["running"]:
@@ -1027,25 +1574,32 @@ class App:
                         state["ser"].close()
                 except Exception:
                     pass
+                thr = state.get("thread")
+                if thr and thr.is_alive():
+                    thr.join(timeout=1.0)
                 state["ser"] = None
+                state["thread"] = None
                 open_btn.configure(text="打开串口")
                 return
-            port = port_var.get().strip()
+            port = selected_device()
             if not port:
-                self.messagebox.showwarning("串口", "请选择串口（COM 口）。", parent=win)
+                self.messagebox.showwarning("串口", "请选择串口（COM 口），或点“自动识别端口”。", parent=win)
                 return
             try:
                 baud = int(baud_var.get())
-                state["ser"] = serial.Serial(port, baudrate=baud, timeout=0.3)
+                ser = serial.Serial(port, baudrate=baud, timeout=0.3)
             except Exception as e:
                 self.messagebox.showerror("串口打开失败", str(e), parent=win)
                 return
-            self.cfg["serial_port"] = port
+            state["ser"] = ser
+            remember(port)
             self.cfg["serial_baud"] = baud
             save_config(self.cfg)
             state["running"] = True
             open_btn.configure(text="关闭串口")
-            threading.Thread(target=reader, daemon=True).start()
+            thr = threading.Thread(target=reader, args=(ser,), daemon=True)
+            state["thread"] = thr
+            thr.start()
             append(f"[已打开 {port} @ {baud}]\n")
 
         def send():
@@ -1058,19 +1612,50 @@ class App:
             except Exception as e:
                 self.messagebox.showerror("发送失败", str(e), parent=win)
 
-        open_btn.configure(command=toggle)
-        send_btn.configure(command=send)
-        send_entry.bind("<Return>", lambda e: send())
-
         def on_close():
+            state["closed"] = True
             state["running"] = False
+            for key in ("after_id", "drain_id"):
+                aid = state.get(key)
+                if aid:
+                    try:
+                        win.after_cancel(aid)
+                    except Exception:
+                        pass
             try:
                 if state["ser"]:
                     state["ser"].close()
             except Exception:
                 pass
-            win.destroy()
+            thr = state.get("thread")
+            if thr and thr.is_alive():
+                thr.join(timeout=1.0)
+            try:
+                win.destroy()
+            except Exception:
+                pass
+
+        open_btn.configure(command=toggle)
+        send_btn.configure(command=send)
+        send_entry.bind("<Return>", lambda _e: send())
+        port_cb.bind("<<ComboboxSelected>>", on_port_selected)
         win.protocol("WM_DELETE_WINDOW", on_close)
+
+        initial = scan_now()
+        populate(initial)
+        state["known"] = {it["device"] for it in initial}
+        stored = self.cfg.get("serial_port")
+        if stored and select_device(stored):
+            it = state["by_display"][port_var.get()]
+            set_info(f"已选择上次使用的串口: {it['device']} — {it['desc']}（每 1.5 秒自动刷新）")
+        elif initial:
+            best = initial[0]
+            select_device(best["device"])
+            set_info(f"已自动选择推荐串口: {best['device']} — {best['desc']}（每 1.5 秒自动刷新）")
+        else:
+            set_info("未检测到串口；插入 USB 串口后会自动识别（每 1.5 秒自动刷新）")
+        state["after_id"] = win.after(1500, poll_ports)
+        state["drain_id"] = win.after(50, drain_serial)
 
     def run(self):
         self.root.mainloop()
@@ -1086,27 +1671,33 @@ def cli(argv=None):
         except Exception:
             pass
     parser = argparse.ArgumentParser(description="Infineon AURIX TC3xx GUI / CLI")
-    parser.add_argument("--project", default=None, help="工程文件夹（默认 projects/MyTc377App）")
+    parser.add_argument("--project", default=None, help="工程文件夹（默认自动检测：已保存的有效工程 → 仓库 projects/* → 仓库/父目录/当前目录）")
     parser.add_argument("--device", default=None, help="调试芯片（如 TC37x）")
     parser.add_argument("--check", action="store_true", help="打印环境检查结果")
     parser.add_argument("--build", action="store_true", help="命令行编译")
     parser.add_argument("--clean", action="store_true", help="配合 --build：全量清理后编译")
     parser.add_argument("--flash", action="store_true", help="命令行烧录（需要探头）")
-    parser.add_argument("--halt", action="store_true", help="配合 --flash：烧录后暂停在入口")
+    parser.add_argument("--halt", action="store_true", help="配合 --flash：烧录后暂停在入口；单独使用：暂停所有运行中的内核")
     parser.add_argument("--reset", choices=["run", "halt"], help="复位")
     parser.add_argument("--resume", action="store_true", help="继续运行")
     parser.add_argument("--step", action="store_true", help="单步")
     parser.add_argument("--close-session", action="store_true", help="关闭 GUI 调试会话")
     parser.add_argument("--open-vscode", action="store_true", help="用 VS Code 打开工程")
     args = parser.parse_args(argv)
-    project = Path(args.project).resolve() if args.project else DEFAULT_PROJECT
+    cfg = load_config()
+    if args.project:
+        project = Path(args.project).resolve()
+    else:
+        project = resolve_project(None, cfg)
 
     if args.check:
         ok = True
         print(f"工程路径: {project}")
-        if not (project / "tools" / "build.py").exists():
-            print("  [缺少] tools/build.py —— 不是本仓库提供的工程结构")
+        if not is_valid_project(project):
+            print("  [缺少] tools/build.py 与 .vscode/launch.json —— 不是本仓库提供的工程结构")
             ok = False
+        else:
+            print("  [OK]   工程结构有效")
         info = collect_env_info()
         if not info.get("gcc", (False,))[0]:
             ok = False
@@ -1129,6 +1720,14 @@ def cli(argv=None):
         dev = args.device or cfg.get("device") or "TC37x"
         try:
             do_flash(project, dev, halt=args.halt, logf=print)
+            return 0
+        except Exception as e:
+            print("ERROR:", e, file=sys.stderr)
+            return 1
+
+    if args.halt:
+        try:
+            do_halt(print)
             return 0
         except Exception as e:
             print("ERROR:", e, file=sys.stderr)

@@ -28,7 +28,7 @@ MyTc377App/
 │  └─ illd_sources.txt     # 参与编译的 iLLD 源文件清单（按原 ADS 排除项筛选，116 个）
 ├─ TC377_Library.ld        # GNU ld 链接脚本（按 Lcf_Tasking_Tricore_Tc.lsl 布局改写）
 ├─ trapvec.S               # CPU0/1/2 trap 向量表（各 0x100 字节清零）
-└─ build/                  # app.elf / app.hex / app.map / obj/
+└─ build/                  # app.elf / app.hex / app.map / obj/ / tmp/
 ```
 
 ## 怎么用
@@ -40,7 +40,10 @@ MyTc377App/
    - `build/app.map`
    - 当前实测大小：`text=69832, data=1800, bss=2632`
 3. 串口/调试终端：默认按 `Debug` 配置编译。清理重建可在终端运行 `python tools/build.py clean`。
-4. 左侧 **运行和调试（Ctrl+Shift+D）** 选择 `AURIX Debug (TC377)` 按 F5：
+4. **编译环境自动识别与临时目录**：
+   - `tools/build.py` 会按顺序在环境变量 `TRICORE_GCC_BIN`、工程/仓库/父目录及 `deploy_state.json`、相关目录下的 `tricore-gcc-*\bin`、以及当前进程 PATH（含系统/用户 PATH 继承值）中寻找 `tricore-elf-gcc`，无需手动配置 PATH；找不到时会打印明确错误而不是 traceback；
+   - 编译临时文件统一写入 `build/tmp`：`build.py` 会把 `TMP`、`TEMP`、`TMPDIR` 设为该目录，`clean` 时保留/重建它。即使系统 Temp 目录报 `Permission denied`，也能正常编译。
+5. 左侧 **运行和调试（Ctrl+Shift+D）** 选择 `AURIX Debug (TC377)` 按 F5：
    - 没有 miniWiggler 时报 `TAS: no device connected` 属于预期；
    - 有探头后会烧录 `build/app.hex` 并停在入口（`stopOnEntry: true`）。
 

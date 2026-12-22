@@ -3,9 +3,14 @@
 """Infineon AURIX TC3xx（VS Code + TriCore GCC）一键部署脚本（Windows，Python 3.8+，仅用标准库）。
 
 用法：
-    python deploy/deploy.py --target D:\\Infineon-For-Code
-    python deploy/deploy.py --target D:\\Infineon-For-Code --das-installer D:\\Downloads\\TAS_V8_5_0_SETUP.exe
-    python deploy/deploy.py --target D:\\Infineon-For-Code --no-vscode --skip-build
+    python deploy/deploy.py
+    python deploy/deploy.py --target <TARGET>
+    python deploy/deploy.py --target <TARGET> --das-installer <TAS_V8_5_0_SETUP.exe 路径>
+    python deploy/deploy.py --target <TARGET> --no-vscode --skip-build
+
+省略 --target 时，默认把仓库所在目录作为部署目标目录。
+<TARGET> 是由用户提供的纯英文路径（例如 D:\\AURIX_VSCode）。
+脚本根据自身位置定位仓库目录、工程和 GUI，不依赖当前工作目录，也不含任何个人路径。
 
 脚本会做：
   1. 校验目标路径（必须纯英文/ASCII，不能含中文）
@@ -227,6 +232,44 @@ def find_das_installer(target, explicit):
     return None
 
 
+def find_existing_das(target):
+    """Return (das_dir, source) for an existing TAS/DAS install, else (None, None)."""
+    cands = [(target / "DAS", "target/DAS")]
+    env_dir = os.environ.get("TAS_INSTALL_DIR")
+    if env_dir:
+        cands.append((Path(env_dir), "环境变量 TAS_INSTALL_DIR"))
+    if os.name == "nt":
+        try:
+            import winreg
+            for root, label in ((winreg.HKEY_LOCAL_MACHINE, "HKLM"), (winreg.HKEY_CURRENT_USER, "HKCU")):
+                try:
+                    with winreg.OpenKey(root, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment") as k:
+                        v, _t = winreg.QueryValueEx(k, "TAS_INSTALL_DIR")
+                        cands.append((Path(v), f"{label} 注册表 TAS_INSTALL_DIR"))
+                except Exception:
+                    pass
+                try:
+                    with winreg.OpenKey(root, r"Environment") as k:
+                        v, _t = winreg.QueryValueEx(k, "TAS_INSTALL_DIR")
+                        cands.append((Path(v), f"{label} 注册表 TAS_INSTALL_DIR"))
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        for pf in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)")):
+            if pf:
+                cands.append((Path(pf) / "DAS64", "Program Files\\DAS64"))
+                cands.append((Path(pf) / "Infineon" / "DAS", "Program Files\\Infineon\\DAS"))
+                cands.append((Path(pf) / "Infineon" / "DAS64", "Program Files\\Infineon\\DAS64"))
+    for d, src in cands:
+        try:
+            if (d / "bin" / "tas_server.exe").exists():
+                return d, src
+        except Exception:
+            pass
+    return None, None
+
+
 def install_das(target, installer):
     das_dir = target / "DAS"
     if (das_dir / "bin" / "tas_server.exe").exists():
@@ -320,7 +363,7 @@ def install_vscode_extension():
         return False
 
 
-def build_project(target, gcc):
+def build_project(target, gcc, das_dir=None):
     project = target / "projects" / "MyTc377App"
     script = project / "tools" / "build.py"
     if not script.exists():
@@ -328,10 +371,24 @@ def build_project(target, gcc):
         return False
     env = os.environ.copy()
     tc_bin = gcc.parent
-    das_bin = target / "DAS" / "bin"
-    env["PATH"] = os.pathsep.join([str(tc_bin), str(das_bin), env.get("PATH", "")])
+    das_bin = (Path(das_dir) / "bin") if das_dir else (target / "DAS" / "bin")
+    path_parts = [str(tc_bin)]
+    if das_bin.exists():
+        path_parts.append(str(das_bin))
+    env["PATH"] = os.pathsep.join(path_parts + [env.get("PATH", "")])
+    if das_dir:
+        env["TAS_INSTALL_DIR"] = str(das_dir)
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONUTF8"] = "1"
+    # Redirect GCC temporary files into the project so an unreadable system
+    # TEMP directory cannot break the self-check build.
+    tmp_dir = project / "build" / "tmp"
+    try:
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        for key in ("TMP", "TEMP", "TMPDIR"):
+            env[key] = str(tmp_dir)
+    except Exception as e:
+        log(f"  [警告] 无法创建 {tmp_dir}: {e}，继续使用系统临时目录")
     log(f"  编译自检: python {script} clean  (首次约 1-2 分钟)")
     t0 = time.time()
     try:
@@ -356,7 +413,7 @@ def main():
         except Exception:
             pass
     ap = argparse.ArgumentParser(description="Infineon AURIX TC3xx VS Code 环境部署脚本")
-    ap.add_argument("--target", required=False, help="部署目标文件夹（必须纯英文、无中文，例如 D:\\Infineon-For-Code）")
+    ap.add_argument("--target", required=False, help="部署目标文件夹（必须纯英文、无中文，例如 D:\\AURIX_VSCode；省略时默认使用仓库所在目录）")
     ap.add_argument("--das-installer", default=None, help="TAS/DAS 安装包路径（TAS_V8_5_0_SETUP.exe）")
     ap.add_argument("--no-vscode", action="store_true", help="不自动安装 VS Code 扩展")
     ap.add_argument("--skip-build", action="store_true", help="跳过最后的编译自检")
@@ -366,23 +423,20 @@ def main():
     if os.name != "nt":
         fail("本脚本当前只支持 Windows（DAS 与 TriCore GCC Windows 包）。")
 
+    repo_root = Path(__file__).resolve().parent.parent
     if not args.target:
-        try:
-            args.target = input("请输入部署目标文件夹（纯英文路径，例如 D:\\Infineon-For-Code）: ").strip()
-        except EOFError:
-            args.target = ""
-    if not args.target:
-        fail("必须用 --target 指定部署目标文件夹。")
+        # 默认部署到仓库所在目录，不要求用户手动输入。
+        args.target = str(repo_root)
+        log(f"未指定 --target，默认使用仓库所在目录: {args.target}")
     if not check_ascii_path(args.target):
         fail("目标路径包含中文或非 ASCII 字符：\n  " + args.target +
-             "\n请换一个纯英文路径（例如 D:\\Infineon-For-Code）后重新运行。\n"
+             "\n请换一个纯英文路径（例如 D:\\AURIX_VSCode）后重新运行。\n"
              "原因：TriCore GCC / DAS / 调试脚本对中文路径兼容性差。")
     target = Path(args.target).expanduser().resolve()
     target.mkdir(parents=True, exist_ok=True)
     if " " in str(target):
         log("[警告] 目标路径含空格，可能导致部分工具异常；建议使用无空格纯英文路径。")
 
-    repo_root = Path(__file__).resolve().parent.parent
     log("=" * 64)
     log("Infineon AURIX TC3xx (VS Code) 部署")
     log("=" * 64)
@@ -413,9 +467,21 @@ def main():
 
     # 2. DAS
     log("\n[2/6] 安装 Infineon TAS/DAS 到 <target>\\DAS")
-    installer = find_das_installer(target, args.das_installer)
-    das_ok = install_das(target, installer)
+    existing_das, das_src = find_existing_das(target)
+    installer = None
+    if existing_das is not None:
+        das_ok = True
+        das_dir = existing_das
+        if existing_das.resolve() != (target / "DAS").resolve():
+            log(f"  复用已安装的 DAS/TAS: {existing_das}（来源: {das_src}）")
+        else:
+            log(f"  DAS 已安装在 {existing_das}，跳过安装")
+    else:
+        installer = find_das_installer(target, args.das_installer)
+        das_ok = install_das(target, installer)
+        das_dir = (target / "DAS") if das_ok else None
     state["das"] = das_ok
+    state["das_dir"] = str(das_dir) if das_ok else None
     if not das_ok and installer is None and not (target / "DAS" / "bin" / "tas_server.exe").exists():
         log("  未找到 TAS/DAS 安装包（TAS_V8_5_0_SETUP.exe）。")
         log("  请用浏览器打开下面的 Infineon 软件页面，登录/注册免费 myInfineon 账号后下载 Windows 版：")
@@ -440,7 +506,9 @@ def main():
         log("  已跳过（--skip-path）")
     else:
         dirs = [gcc.parent]
-        if (target / "DAS" / "bin").exists():
+        if das_dir and (das_dir / "bin").exists():
+            dirs.append(das_dir / "bin")
+        elif (target / "DAS" / "bin").exists():
             dirs.append(target / "DAS" / "bin")
         add_to_user_path(dirs)
 
@@ -457,7 +525,7 @@ def main():
         log("  已跳过（--skip-build）")
         build_ok = False
     else:
-        build_ok = build_project(target, gcc)
+        build_ok = build_project(target, gcc, das_dir if das_ok else None)
     state["build"] = build_ok
 
     state_path = target / "deploy_state.json"
@@ -471,7 +539,7 @@ def main():
     log("=" * 64)
     def line(ok, name, extra=""):
         log(f"  [{'OK' if ok else '!!'}] {name}" + (f"  {extra}" if extra else ""))
-    line(state["das"], "Infineon DAS/TAS", str(target / "DAS"))
+    line(state["das"], "Infineon DAS/TAS", state.get("das_dir") or str(target / "DAS"))
     line(state["toolchain"], "TriCore GCC", ver or "")
     line(ext_ok, "VS Code 扩展 AURIX Debugger")
     line(build_ok, "示例工程编译", str(project / "build" / "app.hex"))
