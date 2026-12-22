@@ -4,7 +4,7 @@
 >
 > 仓库地址：<https://github.com/Fangshuming-star/Coding-Infineon-In-Vscode>
 > 适用系统：Windows 10/11 x64；VS Code ≥ 1.79；需要 DAP miniWiggler（或兼容 DAP 探头）才能实际烧录/调试。
-> 本仓库的示例工程针对 **逐飞 TC377 核心板 + TC377 开源库（GPL3）+ 英飞凌 iLLD** 移植到了 **TriCore GCC 13.4.1**；不使用 ADS。
+> 本仓库的示例工程针对 **逐飞 TC377 核心板 + TC377 开源库（GPL3）+ 英飞凌 iLLD** 移植到了 **TriCore GCC 13.4.1**；不使用 ADS。另附带一个 **TC264（TC26xB）编译工程** `projects/MyTc264App`（仅编译，见 3.14）。
 
 ---
 
@@ -33,6 +33,7 @@
   - [3.11 常见问题排查（FAQ）](#311-常见问题排查faq)
   - [3.12 本仓库对逐飞库做了哪些 GCC 适配](#312-本仓库对逐飞库做了哪些-gcc-适配)
   - [3.13 限制、未验证项与许可](#313-限制未验证项与许可)
+  - [3.14 其他 TC 芯片适配（TC264 等）](#314-其他-tc-芯片适配tc264-等)
 
 ---
 
@@ -129,18 +130,18 @@ python "<TARGET>\Coding-Infineon-In-Vscode\deploy\deploy.py" --target "<TARGET>"
 python deploy\deploy.py
 ```
 
-脚本会从自身位置自动定位仓库目录、`projects/MyTc377App` 和 `gui`，不依赖当前工作目录，也不包含任何个人路径。
+脚本会从自身位置自动定位仓库目录、`projects/` 下的两个示例工程（`MyTc377App`、`MyTc264App`）和 `gui`，不依赖当前工作目录，也不包含任何个人路径。
 
 脚本按顺序执行 6 步：
 
 | 步骤 | 内容 | 产出 |
 |---|---|---|
-| 1/6 | 校验目标路径（拒绝中文/非 ASCII），复制工程与 GUI | `<TARGET>\projects\MyTc377App`、`<TARGET>\gui` |
+| 1/6 | 校验目标路径（拒绝非 ASCII），复制工程与 GUI | `<TARGET>\projects\MyTc377App`、`<TARGET>\projects\MyTc264App`、`<TARGET>\gui` |
 | 2/6 | 安装 Infineon TAS/DAS 到 `<TARGET>\DAS`（自动查找 `TAS_V8_5_0_SETUP.exe`） | `<TARGET>\DAS\bin\tas_server.exe` |
 | 3/6 | 下载并解压 TriCore GCC 13.4.1 到 `<TARGET>\tricore-gcc-13.4.1` | `tricore-elf-gcc.exe` |
 | 4/6 | 把工具链 `bin`、`DAS\bin` 追加进**当前用户 PATH**（写 HKCU，不用 setx） | 重启终端/VS Code 后生效 |
 | 5/6 | 通过 `code --install-extension fabtrie.aurix-debugger` 安装 VS Code 扩展 | VS Code 扩展目录 |
-| 6/6 | 用脚本全量编译一次示例工程做自检（首次约 75~120 秒） | `projects\MyTc377App\build\app.elf/.hex/.map` |
+| 6/6 | 全量编译两个示例工程做自检（TC377 + TC264，首次约 2~3 分钟） | `projects\MyTc377App\build\app.*`、`projects\MyTc264App\build\app.*` |
 
 可选参数：
 
@@ -259,7 +260,8 @@ dir "$env:USERPROFILE\.vscode\extensions\fabtrie.aurix-debugger-*"
 <TARGET>/
 ├─ README.md                         # 本说明（部署 + 使用手册）
 ├─ projects/
-│  └─ MyTc377App/                    # 可直接使用/修改的 TC377 工程
+│  ├─ MyTc377App/                    # TC377 工程：编译 + 扩展烧录/调试（默认）
+│  └─ MyTc264App/                    # TC264(TC26xB) 工程：仅 GCC 编译（扩展暂不支持 TC26x 调试）
 │     ├─ .vscode/launch.json         # 调试/烧录配置（device、ELF、HEX、cfg）
 │     ├─ .vscode/tasks.json          # Ctrl+Shift+B -> python tools/build.py
 │     ├─ debug/my_board.cfg          # 板级配置（DAP 时钟、SBC 看门狗、外设挂起）
@@ -370,6 +372,8 @@ VS Code 本身只是一个编辑器；`AURIX Debugger` 扩展只负责**调试�
 ```text
 TC33x、TC33xEXT、TC35x、TC36x、TC37x、TC37xEXT、TC38x、TC39x
 ```
+
+> **TC264 不在上述列表里**：扩展不支持 TC26x/TC27x 等 TC2xx 芯片的调试烧录。本仓库的 `projects\MyTc264App` 只适配了 GCC 编译与链接，不能通过 VS Code F5 或 GUI 烧录/调试（详见 3.14）。
 
 | 芯片系列 | `device` 值 | 说明 |
 |---|---|---|
@@ -720,7 +724,7 @@ GUI 会自动搜索仓库及其父目录、`deploy_state.json`、`TAS_INSTALL_DI
 - **`zf_device_config.a`**：TASKING 二进制库未链接；相关设备（如摄像头）若用到需自行用 GCC 重新生成/替换。
 - **UCB/BMHD 写入**有锁片风险，操作前务必确认并在 `launch.json` 加 `ucbWrite: true`；详见 3.6.5。
 - **许可**：
-  - 逐飞 TC377 开源库：GPL3.0（见 `projects/MyTc377App/libraries/doc/` 内说明与 `LICENSE` 文件）；
+  - 逐飞 TC377 / TC264 开源库：GPL3.0（分别见 `projects/MyTc377App/libraries/doc/`、`projects/MyTc264App/libraries/doc/` 内说明与 `LICENSE` 文件）；
   - 英飞凌 iLLD：Boost Software License / Infineon 许可（源文件头保留原声明）；
   - AURIX Debugger 扩展：MIT（fabtrie/vscode-aurix-debugger）；
   - Infineon TAS/DAS：Infineon 官方许可，按官方安装包安装；
@@ -731,3 +735,32 @@ GUI 会自动搜索仓库及其父目录、`deploy_state.json`、`TAS_INSTALL_DI
   - Infineon TAS/DAS 下载页：<https://softwaretools.infineon.com/tools/com.ifx.tb.tool.infineontoolaccesssockettas>（介绍页 <https://www.infineon.com/cms/en/product/promopages/das/>）
   - TriCore GCC 13.4.1 Windows 包：<https://github.com/RT-Thread/toolchains-ci/releases/tag/v1.12>
   - 逐飞 TC377 开源库：由用户提供并打包在此仓库的 `projects/MyTc377App/libraries/` 中（原始发布见逐飞科技）
+
+
+## 3.14 其他 TC 芯片适配（TC264 等）
+
+仓库现在带两个逐飞开源库工程，支持情况如下：
+
+| 工程 | 芯片 | 编译（TriCore GCC） | VS Code 扩展烧录/调试 | 说明 |
+|---|---|---|---|---|
+| `projects/MyTc377App` | TC377 / TC37x | ✅ 已验证：`text=69832 data=1800 bss=2632`，`app.hex=201783` 字节 | ✅ 可配置（`device: "TC37x"`，硬件未实测） | 主工程，部署默认自检对象 |
+| `projects/MyTc264App` | TC264 / TC26xB | ✅ 已验证：`text=57826 data=1808 bss=1824`，`app.hex=167856` 字节 | ❌ 不支持：AURIX Debugger 1.2.1 仅支持 TC33x/TC35x/TC36x/TC37x/TC38x/TC39x，无 TC26x | 只有 `.vscode/tasks.json`，没有 `launch.json`；烧录/调试需 ADS 或其它支持 TC26x 的调试器 |
+| TC33x / TC35x / TC36x / TC38x / TC39x | 对应芯片 | 需自行移植对应逐飞库/iLLD、链接脚本与编译参数 | 扩展的 `device` 支持（需匹配的调试工程） | 本仓库未包含这些芯片的逐飞库工程 |
+| TC27x / TC29x 等其它 TC2xx | — | 需自行移植 | ❌ 扩展不支持 | — |
+
+### TC264 工程怎么用
+
+- 打开 `projects\MyTc264App`，按 **Ctrl+Shift+B** 或运行 `python tools\build.py`，生成 `build/app.elf`、`app.hex`、`app.map`。
+- 编译参数（见 `projects\MyTc264App\tools\build.py`）：`-mcpu=tc26xx`（选择工具链的 `tc161` multilib，TC1.6.1）+ `-D__CPU__=tc26xb -D__HIGHTEC__ -Wno-unknown-pragmas`。
+- 链接脚本 `TC264_Library.ld` 按原 `Lcf_Tasking_Tricore_Tc.lsl` 改写：BMHD_0 在 0x80000000、复位入口 0x80000020、BMHD_1 在 0x80020000、trap 表 0x80000100/0x800F6000、CPU0/CPU1 共享中断向量表 0x800F4000、`.data/.bss` 放在 DSRAM1（默认宿主 CPU1）、CPU0 栈/CSA 在 DSRAM0 顶部。
+- **TC264 不能用 VS Code F5 / GUI 烧录或调试**：扩展没有 `TC26x` 设备支持；GUI 可以切换工程后点“编译”，但“烧录/调试”按钮在该工程没有调试配置时会明确报错/提示。需要烧录调试请用 ADS 或等到扩展支持 TC26x 后再补 `launch.json`。
+- 详细移植说明见 [projects/MyTc264App/README.md](projects/MyTc264App/README.md)。
+
+### 想再适配别的 TC 芯片（逐飞库 + GCC 套路）
+
+1. 找对应芯片的逐飞开源库（ADS 工程，含 `libraries/infineon_libraries`、`Lcf_Tasking_Tricore_Tc.lsl`）；
+2. 用当前 ADS `.cproject` 生成 `tools/include.rsp`（头文件路径）与 `tools/illd_sources.txt`（排除项之外的 iLLD `.c`），先做逐文件 `tricore-elf-gcc -c` 编译普查；
+3. 用 `#ifdef __TASKING__` 隔离 `#pragma section ...` 等 TASKING 专有语法；检查 `IFX_INTERRUPT` 里的 `vectabNum` 是否被字符串化为 C 三元表达式（若是，改成数字或适配宏）；
+4. 按 LSL 写 GNU ld 链接脚本：把 BMHD/复位入口/trap 表/中断向量表基址按芯片实际地址固定放置（不要靠段名排序或单输出段内 `. =` 推 VMA），定义 `__USTACK/__ISTACK/__CSA/__INTTAB/__TRAPTAB/__A0_MEM` 等启动符号，生成 `__clear_table/__copy_table`；注意 TC2xx 与 TC3xx 的架构/启动差异；
+5. 在 `tools/build.py` 设置匹配的 CPU 参数（TC377 用 `-mtc162`，TC264 用 `-mcpu=tc26xx`）与 `-D__CPU__=<型号>`，编译链接并检查 ELF/HEX 地址布局；
+6. 调试/烧录前先确认 AURIX Debugger 的 `device` 支持列表；不支持就如实说明需要 ADS 或其它工具。

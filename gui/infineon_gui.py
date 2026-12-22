@@ -94,7 +94,16 @@ def find_project_candidates():
         pdir = Path(base) / "projects"
         try:
             if pdir.is_dir():
-                for child in sorted(pdir.iterdir()):
+                children = list(pdir.iterdir())
+                # Prefer the primary TC377 debug-ready project, then other projects
+                # that have a launch.json, then the rest (e.g. build-only TC264).
+                def _prio(ch):
+                    try:
+                        has_launch = (ch / ".vscode" / "launch.json").is_file()
+                        return (not has_launch, ch.name != "MyTc377App", ch.name.lower())
+                    except Exception:
+                        return (True, True, str(ch).lower())
+                for child in sorted(children, key=_prio):
                     add(child)
         except Exception:
             pass
@@ -740,7 +749,7 @@ def run_build(project, clean=False, logf=print):
     if not script.exists():
         raise RuntimeError(
             f"找不到构建脚本: {script}\n"
-            "本 GUI 的编译按钮适用于本仓库自带的工程结构（projects/MyTc377App，含 tools/build.py）。")
+            "本 GUI 的编译按钮适用于本仓库自带的工程结构（projects/MyTc377App、projects/MyTc264App，含 tools/build.py）。")
     cmd = [sys.executable, str(script)] + (["clean"] if clean else [])
     env = build_env()
     tmp_dir = (project / "build" / "tmp").resolve()
@@ -813,6 +822,9 @@ class App:
         self._build_style()
         self._build_ui()
         self._load_project_state(initial=True)
+        if not read_launch_config(self.project):
+            self.log("提示：当前工程没有 .vscode/launch.json（例如 MyTc264App），可编译，"
+                     "但烧录/调试按钮不可用；TC264 的烧录/调试需 ADS 或支持 TC26x 的调试器。", "warn")
         if self._auto_detected:
             self.log(f"已自动检测: {self.project}", "ok")
         elif not is_valid_project(self.project):
@@ -993,11 +1005,15 @@ class App:
     # ----------------------------------------------------------- 项目/芯片 --
     def _load_project_state(self, initial=False):
         launch = read_launch_config(self.project)
+        has_debug_cfg = bool(launch)
         dev = launch.get("device") or self.cfg.get("device") or "TC37x"
         if dev not in SUPPORTED_DEVICES:
             dev = "TC37x"
         self._applied_device = dev
         self.device_var.set(dev)
+        if not has_debug_cfg and not initial:
+            self.log("该工程没有 .vscode/launch.json，调试/烧录配置缺失；只能编译（如 MyTc264App："
+                     "AURIX Debugger 当前不支持 TC26x）。", "warn")
         self.device_cb.configure(values=SUPPORTED_DEVICES)
         if not initial:
             self.log(f"当前工程: {self.project}", "info")
@@ -1284,7 +1300,8 @@ class App:
             "4. 调试：点“烧录暂停”后可用 暂停/继续/单步/复位；\n"
             "   要打断点、看变量/寄存器，请关闭 GUI 会话后用 VS Code 的 F5 调试。\n"
             "5. 芯片：在“调试芯片”下拉框选择，会写入 .vscode/launch.json 的 device。\n"
-            "   示例工程只针对 TC377(TC37x)；其他型号需要匹配的启动文件/链接脚本/库。\n"
+            "   仓库含 MyTc377App（TC377，支持编译+扩展调试）和 MyTc264App（TC264，仅编译；扩展不支持 TC26x）。\n"
+            "   其他型号需要匹配的启动文件/链接脚本/库。\n"
             "6. 串口：点“串口监视器”，会自动列出并推荐 USB 串口（逐飞 debug 串口默认 UART0/P14.0/P14.1，115200），\n"
             "   插拔串口每 1.5 秒自动刷新；也可点“自动识别端口”。\n"
             "7. 环境：编译器、DAS/TAS、aurix-hub、VS Code 扩展、探头均自动识别，点“刷新环境”可重新检测。\n"

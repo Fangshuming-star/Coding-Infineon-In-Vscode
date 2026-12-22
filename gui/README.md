@@ -77,11 +77,13 @@ pip install -r gui\requirements-gui.txt
 1. 命令行 `--project` 指定的目录（若存在）；
 2. 用户配置 `%APPDATA%\InfineonForCode\gui_config.json` 中记录的工程，且目录存在并包含 `tools/build.py` 或 `.vscode/launch.json`；
 3. 自动搜索：
-   - `<仓库>/projects/*`（含 `tools/build.py` 或 `.vscode/launch.json` 的子目录）；
+   - `<仓库>/projects/*`（含 `tools/build.py` 或 `.vscode/launch.json` 的子目录）；优先选有 `.vscode/launch.json` 的调试工程，其中 `MyTc377App` 排在第一位；`MyTc264App`（TC264，仅编译）排在后面；
    - `<仓库>` 本身；
    - `<仓库>` 的父目录及其 `projects/*`；
    - 当前工作目录及其 `projects/*`。
 4. 找不到时回退到 `<仓库>/projects/MyTc377App`，并在日志提示路径无效。
+
+> 工程切换说明：`MyTc377App` 有完整调试配置（`device: TC37x`）；`MyTc264App` 是 TC264(TC26xB) 的 **仅编译** 工程（AURIX Debugger 1.2.1 不支持 TC26x，故无 `launch.json`）。切到 MyTc264App 后“编译/清理”可用，“烧录/调试”会提示缺少调试配置。
 
 自动检测到的有效工程会写回用户配置。删除或移动仓库后，旧配置不会阻塞新机器上的自动检测。
 

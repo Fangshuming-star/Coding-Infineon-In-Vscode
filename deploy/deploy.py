@@ -363,8 +363,8 @@ def install_vscode_extension():
         return False
 
 
-def build_project(target, gcc, das_dir=None):
-    project = target / "projects" / "MyTc377App"
+def build_project(target, gcc, das_dir=None, project_name="MyTc377App"):
+    project = target / "projects" / project_name
     script = project / "tools" / "build.py"
     if not script.exists():
         log(f"  [错误] 找不到 {script}")
@@ -389,7 +389,7 @@ def build_project(target, gcc, das_dir=None):
             env[key] = str(tmp_dir)
     except Exception as e:
         log(f"  [警告] 无法创建 {tmp_dir}: {e}，继续使用系统临时目录")
-    log(f"  编译自检: python {script} clean  (首次约 1-2 分钟)")
+    log(f"  编译自检 [{project_name}]: python {script} clean  (首次约 1-2 分钟)")
     t0 = time.time()
     try:
         r = subprocess.run([sys.executable, str(script), "clean"], cwd=str(project), env=env,
@@ -402,7 +402,7 @@ def build_project(target, gcc, das_dir=None):
     if out:
         log("  " + tail.replace("\n", "\n  "))
     ok = r.returncode == 0 and (project / "build" / "app.elf").exists() and (project / "build" / "app.hex").exists()
-    log(f"  编译自检: {'成功' if ok else '失败'}，用时 {time.time()-t0:.1f}s")
+    log(f"  编译自检 [{project_name}]: {'成功' if ok else '失败'}，用时 {time.time()-t0:.1f}s")
     return ok
 
 
@@ -524,9 +524,14 @@ def main():
     if args.skip_build:
         log("  已跳过（--skip-build）")
         build_ok = False
+        build_tc264_ok = False
     else:
-        build_ok = build_project(target, gcc, das_dir if das_ok else None)
+        build_ok = build_project(target, gcc, das_dir if das_ok else None, "MyTc377App")
+        build_tc264_ok = False
+        if build_ok and (target / "projects" / "MyTc264App" / "tools" / "build.py").exists():
+            build_tc264_ok = build_project(target, gcc, das_dir if das_ok else None, "MyTc264App")
     state["build"] = build_ok
+    state["build_tc264"] = build_tc264_ok
 
     state_path = target / "deploy_state.json"
     try:
@@ -542,7 +547,10 @@ def main():
     line(state["das"], "Infineon DAS/TAS", state.get("das_dir") or str(target / "DAS"))
     line(state["toolchain"], "TriCore GCC", ver or "")
     line(ext_ok, "VS Code 扩展 AURIX Debugger")
-    line(build_ok, "示例工程编译", str(project / "build" / "app.hex"))
+    line(build_ok, "TC377 示例工程编译 (MyTc377App)", str(project / "build" / "app.hex"))
+    if (target / "projects" / "MyTc264App" / "tools" / "build.py").exists():
+        line(build_tc264_ok, "TC264 示例工程编译 (MyTc264App，仅编译)",
+             str(target / "projects" / "MyTc264App" / "build" / "app.hex"))
     log("")
     log("接下来：")
     log("  1. 重启 VS Code（以及已打开的终端），让新的 PATH 生效。")
@@ -554,7 +562,7 @@ def main():
     if not state["das"]:
         log("\n[需要用户操作] 还缺 TAS/DAS 安装包：请按第 2 步提示下载 TAS_V8_5_0_SETUP.exe 后重新运行本脚本。")
         sys.exit(2)
-    if not build_ok and not args.skip_build:
+    if not args.skip_build and (not build_ok or not build_tc264_ok):
         log("\n[错误] 编译自检未通过，请查看上面的编译器输出。")
         sys.exit(1)
     log("\n全部完成。")
