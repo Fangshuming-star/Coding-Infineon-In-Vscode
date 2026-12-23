@@ -1,6 +1,6 @@
 # Infineon GUI 使用说明
 
-`gui/infineon_gui.py` 是 Infineon AURIX TC3xx（示例工程 TC377 / TC37x）的图形化辅助工具，用 Python 标准库 tkinter 编写，提供**编译、清理、烧录、复位、暂停/继续/单步、关闭调试会话、串口监视器**等功能。烧录和调试通过 VS Code 扩展 AURIX Debugger 自带的 `aurix-hub` 调试服务完成，界面本身不包含任何个人路径，所有路径都会自动识别。
+`gui/infineon_gui.py` 是 Infineon AURIX TC3xx 的图形化辅助工具，用 Python 标准库 tkinter 编写，提供**编译、清理、烧录、复位、暂停/继续/单步、关闭调试会话、串口监视器**等功能。仓库自带两个工程：`MyTc377App`（TC377/TC37x，编译 + 扩展烧录调试）与 `MyTc264App`（TC264/TC26xB，**仅编译**；AURIX Debugger 不支持 TC26x）。烧录和调试通过 VS Code 扩展 AURIX Debugger 自带的 `aurix-hub` 调试服务完成，界面本身不包含任何个人路径，所有路径都会自动识别。
 
 ## 1. 启动方式
 
@@ -67,6 +67,7 @@ pip install -r gui\requirements-gui.txt
   - 找到工程下 `.vscode\launch.json` 中 `type == "aurixdbg"` 的配置，把 `device` 改成所选值并写回文件；
   - 若目标芯片不是 `TC37x`，日志会提示还需要匹配的启动文件、链接脚本和库（示例工程的链接脚本/启动代码/逐飞库是按 TC377 制作的）。
 - 启动或切换工程时会读取 `launch.json` 的 `device`，若不在支持列表则回退到 `TC37x`。
+- 如果当前工程没有 `.vscode/launch.json`（例如 `MyTc264App`），芯片下拉框只保存界面选择、不会写文件，日志会提示该工程只能编译，烧录/调试按钮不可用。
 
 ## 5. 环境自动识别说明
 
@@ -103,6 +104,7 @@ pip install -r gui\requirements-gui.txt
 依次检查：
 
 - 环境变量 `TAS_INSTALL_DIR`（本身或其下 `DAS`）；
+- `deploy_state.json` 中记录的 `das_dir`（`deploy.py` 复用外部 DAS 时会写入）；
 - `deploy_state.json` 所在目录/目标目录下的 `DAS`；
 - `<仓库>/DAS`、`<仓库>/../DAS`、当前目录及其父目录的 `DAS`；
 - `Program Files` / `Program Files (x86)` 下的 `DAS64`、`Infineon\DAS`；
@@ -182,7 +184,7 @@ Cannot create temporary file in C:\Users\<用户名>\AppData\Local\Temp\: Permis
 
 现在编译临时文件统一放到工程目录下的 `build/tmp`：
 
-- `projects/MyTc377App/tools/build.py` 启动时创建 `build/tmp`，并把子进程环境变量 `TMP`、`TEMP`、`TMPDIR` 全部指向这个绝对路径；
+- `projects/*/tools/build.py`（`MyTc377App` 与 `MyTc264App`）启动时创建 `build/tmp`，并把子进程环境变量 `TMP`、`TEMP`、`TMPDIR` 全部指向这个绝对路径；
 - GUI 的“编译/清理”在调用 `build.py` 前也会设置同样的环境变量（双保险）；
 - `deploy/deploy.py` 的编译自检同样设置；
 - `clean` 只清理 `build/obj`，会保留/重建 `build/tmp`；
@@ -191,7 +193,7 @@ Cannot create temporary file in C:\Users\<用户名>\AppData\Local\Temp\: Permis
 ## 10. 常见问题
 
 **Q1：编译失败，报 `Cannot create temporary file in ...\Temp\: Permission denied`？**
-确认使用的是最新代码；`build.py`、GUI、`deploy.py` 都应把 `TMP/TEMP/TMPDIR` 指向 `<工程>\build\tmp`。也可以手动删除 `projects\MyTc377App\build\tmp` 后重试，或检查工程目录是否可写。
+确认使用的是最新代码；`build.py`、GUI、`deploy.py` 都应把 `TMP/TEMP/TMPDIR` 指向 `<工程>\build\tmp`。也可以手动删除对应工程的 `build\tmp` 后重试，或检查工程目录是否可写。
 
 **Q2：烧录/调试报 `TAS: no device connected`？**
 说明没检测到 miniWiggler/DAP 探头，或目标板没有供电。检查探头 USB、驱动（设备管理器中的 `Infineon DAS JDS Debug`）、DAP 排线和板子供电。没有探头时编译不受影响，这是正常现象。
@@ -213,3 +215,9 @@ Cannot create temporary file in C:\Users\<用户名>\AppData\Local\Temp\: Permis
 
 **Q8：串口列表里没有我的 COM 口？**
 检查 USB 转串口驱动是否安装、是否被其他串口助手占用；点“刷新”或“自动识别端口”。蓝牙端口会被排在最后。
+
+**Q9：切换到 `MyTc264App` 后能编译，但点烧录/调试报错或没反应？**
+这是正常的：AURIX Debugger 1.2.1 不支持 TC26x，`MyTc264App` 故意没有 `launch.json`，只支持编译；烧录/调试 TC264 需要 ADS 或其它支持 TC26x 的调试器。GUI 此时会提示缺少调试配置或“没有 flashFiles 配置”。
+
+**Q10：`--check` 报 `[WARN] 未找到 .vscode/launch.json`？**
+说明该工程只能编译（如 `MyTc264App`）；`MyTc377App` 应包含 `.vscode/launch.json`，若缺失请确认工程复制完整。

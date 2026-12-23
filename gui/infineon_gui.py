@@ -1715,6 +1715,9 @@ def cli(argv=None):
             ok = False
         else:
             print("  [OK]   工程结构有效")
+            if not (project / ".vscode" / "launch.json").is_file():
+                print("  [WARN] 未找到 .vscode/launch.json：只能编译；烧录/调试需要调试配置"
+                      "（如 MyTc264App：AURIX Debugger 不支持 TC26x）")
         info = collect_env_info()
         if not info.get("gcc", (False,))[0]:
             ok = False

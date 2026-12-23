@@ -4,6 +4,13 @@
 >
 > 仓库地址：<https://github.com/Fangshuming-star/Coding-Infineon-In-Vscode>
 > 适用系统：Windows 10/11 x64；VS Code ≥ 1.79；需要 DAP miniWiggler（或兼容 DAP 探头）才能实际烧录/调试。
+>
+> **配套文档**：
+> - [gui/README.md](gui/README.md)：图形界面（Infineon GUI）详细使用说明
+> - [projects/MyTc377App/README.md](projects/MyTc377App/README.md)：TC377 工程说明（引脚、移植改动、验证项）
+> - [projects/MyTc264App/README.md](projects/MyTc264App/README.md)：TC264 工程说明（仅编译；移植改动与限制）
+> - [docs/FILES.md](docs/FILES.md)：仓库文件清单、自动识别规则、验证状态、再次上传前检查清单
+> - [CHANGELOG.md](CHANGELOG.md)：版本更新记录
 > 本仓库的示例工程针对 **逐飞 TC377 核心板 + TC377 开源库（GPL3）+ 英飞凌 iLLD** 移植到了 **TriCore GCC 13.4.1**；不使用 ADS。另附带一个 **TC264（TC26xB）编译工程** `projects/MyTc264App`（仅编译，见 3.14）。
 
 ---
@@ -42,17 +49,17 @@
 > **用户操作方式**：把下面这段提示词复制给 AI，同时把仓库链接和你的目标文件夹填进去。
 >
 > ```text
-> 请帮我部署 Infineon AURIX TC377 的 VS Code 开发环境。
+> 请帮我部署 Infineon AURIX（TC377 + TC264）的 VS Code 开发环境。
 > 仓库地址：https://github.com/Fangshuming-star/Coding-Infineon-In-Vscode
 > 部署目标文件夹：D:\AURIX_VSCode   （← 换成你的纯英文、不含中文的路径）
 >
-> 请先完整阅读仓库里的 README.md，然后严格按照“第 2 部分：AI 部署操作手册”执行：
+> 请先完整阅读仓库里的 README.md，以及 gui/README.md、projects/MyTc264App/README.md、docs/FILES.md 中与图形界面和 TC264 相关的说明，然后严格按照“第 2 部分：AI 部署操作手册”执行：
 > 1. 检查目标路径必须纯英文、不含中文；
 > 2. 把仓库获取到目标文件夹（推荐直接部署在目标文件夹；如果目标文件夹已有其他文件，就放到其子目录后按 README 运行 deploy.py --target）；
-> 3. 运行 python deploy/deploy.py --target "<目标文件夹>" 完成安装；
+> 3. 运行 python deploy/deploy.py --target "<目标文件夹>" 完成安装（脚本会自检编译 MyTc377App 和 MyTc264App 两个工程）；
 > 4. 如果缺少 DAS 安装包，按 README 第 2.4 节告诉我下载后放到哪里，再继续；
-> 5. 按 README 第 2.5 节验证工具链、扩展和示例工程编译；
-> 6. 部署完成后，按 README 第 2.6 节和第 3 部分“用户使用手册”，用中文告诉我怎么打开工程、编译、下载（烧录）、调试、切换芯片以及使用图形界面；并明确告诉我哪些东西因为当前没有探头而还没法验证。
+> 5. 按 README 第 2.5 节验证工具链、扩展、GUI 检查以及 TC377/TC264 两个工程的编译；
+> 6. 部署完成后，按 README 第 2.6 节和第 3 部分“用户使用手册”，用中文告诉我怎么打开工程、编译、下载（烧录）、调试、切换芯片以及使用图形界面；说明 MyTc377App（TC377，可编译+扩展烧录调试）与 MyTc264App（TC264，仅编译；AURIX Debugger 不支持 TC26x）的区别；把 gui/README.md 和 docs/FILES.md 的位置告诉我；并明确告诉我哪些东西因为当前没有探头/板子而还没法验证。
 > 注意：不要覆盖我目标文件夹里已有的文件；安装 DAS 需要管理员权限时请提示我确认。
 > ```
 
@@ -202,12 +209,21 @@ python "<TARGET>\projects\MyTc377App\tools\build.py" clean
 # 期望末尾: OK: build\app.elf (...), build\app.hex (...)
 # 参考大小: text=69832 data=1800 bss=2632；app.elf≈2.59MB，app.hex≈202KB
 
+python "<TARGET>\projects\MyTc264App\tools\build.py" clean
+# 期望末尾: OK: build\app.elf (...), build\app.hex (...)
+# 参考大小: text=57826 data=1808 bss=1824；app.elf≈2.15MB，app.hex≈168KB
+# 注意: TC264 仅编译，扩展不支持 TC26x，故不会生成 launch.json 调试配置
+
 # 4) 检查产物
 dir "<TARGET>\projects\MyTc377App\build"
-# 期望有 app.elf、app.hex、app.map
+dir "<TARGET>\projects\MyTc264App\build"
+# 期望各有 app.elf、app.hex、app.map
 
 # 5) 检查扩展
 dir "$env:USERPROFILE\.vscode\extensions\fabtrie.aurix-debugger-*"
+
+# 6) 图形界面/文档
+# <TARGET>\gui\README.md、<TARGET>\docs\FILES.md、<TARGET>\CHANGELOG.md 应存在
 ```
 
 **关于硬件验证**：
@@ -219,20 +235,20 @@ dir "$env:USERPROFILE\.vscode\extensions\fabtrie.aurix-debugger-*"
 
 请用中文、按下面清单汇报（可直接改写成你的话，但不要漏项）：
 
-1. **部署位置**：`<TARGET>`；工程在 `<TARGET>\projects\MyTc377App`，工具链在 `<TARGET>\tricore-gcc-13.4.1`，DAS 在 `<TARGET>\DAS`，图形界面在 `<TARGET>\gui\infineon_gui.py`。
-2. **验证结果**：编译是否通过（text/data/bss 数字）；哪些项 OK；如果没有探头，明确说明“烧录/调试尚未实测，F5 会报 `no device connected` 属正常”。
+1. **部署位置**：`<TARGET>`；主工程 `<TARGET>\projects\MyTc377App`（TC377），附加编译工程 `<TARGET>\projects\MyTc264App`（TC264）；工具链在 `<TARGET>\tricore-gcc-13.4.1`，DAS 在 `<TARGET>\DAS`（或复用的路径），图形界面在 `<TARGET>\gui\infineon_gui.py`，说明文档在 `<TARGET>\README.md`、`<TARGET>\gui\README.md`、`<TARGET>\docs\FILES.md`。
+2. **验证结果**：两个工程编译是否通过（分别报 text/data/bss 数字：TC377 `69832/1800/2632`，TC264 `57826/1808/1824`）；哪些项 OK；如果没有探头，明确说明“烧录/调试尚未实测，F5 会报 `no device connected` 属正常”。
 3. **怎么打开**：
    - 先**重启 VS Code / 新开终端**（让 PATH 生效）；
-   - VS Code：文件 → 打开文件夹 → 选 `<TARGET>\projects\MyTc377App`；
-   - 图形界面：双击 `<TARGET>\gui\run_gui.bat`（或 `python "<TARGET>\gui\infineon_gui.py"`）。
-4. **编译**：VS Code 里按 **Ctrl+Shift+B**，或点 GUI 的“编译”；输出在 `build\app.elf`、`build\app.hex`、`build\app.map`。
-5. **下载（烧录）**：插好 miniWiggler + 板子供电；VS Code 左侧运行和调试 → 选择 `AURIX Debug (TC377)` → **F5** 自动烧录；调试会话启动后顶部中间工具栏有 **Flash Target**（重新烧录）和 **Reset**。或者 GUI 点“烧录运行 / 烧录暂停”。
+   - VS Code：文件 → 打开文件夹 → 选 `<TARGET>\projects\MyTc377App`（TC264 选 `<TARGET>\projects\MyTc264App`）；
+   - 图形界面：双击 `<TARGET>\gui\run_gui.bat`（或 `python "<TARGET>\gui\infineon_gui.py"`）；GUI 用法详见 `<TARGET>\gui\README.md`。
+4. **编译**：VS Code 里按 **Ctrl+Shift+B**，或点 GUI 的“编译”；输出在对应工程的 `build\app.elf`、`build\app.hex`、`build\app.map`。
+5. **下载（烧录）**：**仅 TC377 工程**：插好 miniWiggler + 板子供电；VS Code 左侧运行和调试 → 选择 `AURIX Debug (TC377)` → **F5** 自动烧录；调试会话启动后顶部中间工具栏有 **Flash Target**（重新烧录）和 **Reset**。或者 GUI 点“烧录运行 / 烧录暂停”。**TC264 不支持该扩展烧录/调试**，需用 ADS 或其它支持 TC26x 的工具。
 6. **调试**：VS Code 打断点、F5/F10/F11、变量/监视/调用堆栈/XPeripherals；GUI 提供烧录、复位、暂停、继续、单步、串口监视器（完整断点/变量调试用 VS Code）。
-7. **芯片选择**：`launch.json` 的 `device` 或 GUI 的“调试芯片”下拉框，支持 `TC33x/TC33xEXT/TC35x/TC36x/TC37x/TC37xEXT/TC38x/TC39x`；**示例工程只适配 TC377（TC37x）**，换其他芯片还需要匹配的启动文件/链接脚本/库。
-8. **改代码**：主程序 `user\cpu0_main.c`，新 `.c` 放 `code\`；详细说明见 `<TARGET>\README.md` 第 3 部分。
+7. **芯片选择**：`launch.json` 的 `device` 或 GUI 的“调试芯片”下拉框，支持 `TC33x/TC33xEXT/TC35x/TC36x/TC37x/TC37xEXT/TC38x/TC39x`；**扩展不支持 TC26x**。当前仓库带 TC377 与 TC264 两个工程，其它芯片需要匹配的启动文件/链接脚本/库，移植套路见 README 3.14。
+8. **改代码**：主程序 `user\cpu0_main.c`，新 `.c` 放 `code\`；详细说明见 `<TARGET>\README.md` 第 3 部分和 `<TARGET>\projects\<工程>\README.md`。
 9. **注意事项**：
    - 没有探头不要反复按 F5，会报 `TAS: no device connected` 属正常；检查设备管理器/供电/接线；
-   - 空白芯片第一次从 Flash 启动需要写 BMHD（UCB 区）：`launch.json` 加 `"ucbWrite": true`，扩展里 Show UCBs → Compare with HEX 写入（有锁片风险，详见 README 3.6）；
+   - 空白 TC377 芯片第一次从 Flash 启动需要写 BMHD（UCB 区）：`launch.json` 加 `"ucbWrite": true`，扩展里 Show UCBs → Compare with HEX 写入（有锁片风险，详见 README 3.6）；TC264 的 BMHD 在 PFlash 地址 0x80000000/0x80020000，随 HEX 成像（用 ADS 等工具烧录时注意包含）；
    - GUI 打开的调试会话和 VS Code F5 不能同时占用同一探头；用 VS Code 调试前先在 GUI 点“关闭会话”。
 
 ## 2.7 部署常见问题
@@ -258,23 +274,38 @@ dir "$env:USERPROFILE\.vscode\extensions\fabtrie.aurix-debugger-*"
 
 ```text
 <TARGET>/
-├─ README.md                         # 本说明（部署 + 使用手册）
+├─ README.md                         # 总说明（部署 + 使用手册）
+├─ CHANGELOG.md                      # 版本更新记录
+├─ docs/FILES.md                     # 仓库文件清单、自动识别规则、上传前检查清单
 ├─ projects/
-│  ├─ MyTc377App/                    # TC377 工程：编译 + 扩展烧录/调试（默认）
-│  └─ MyTc264App/                    # TC264(TC26xB) 工程：仅 GCC 编译（扩展暂不支持 TC26x 调试）
-│     ├─ .vscode/launch.json         # 调试/烧录配置（device、ELF、HEX、cfg）
-│     ├─ .vscode/tasks.json          # Ctrl+Shift+B -> python tools/build.py
-│     ├─ debug/my_board.cfg          # 板级配置（DAP 时钟、SBC 看门狗、外设挂起）
-│     ├─ user/                       # 逐飞 E01 例程：cpu0_main.c / cpu1_main.c / cpu2_main.c / isr.c
-│     ├─ code/                       # 你自己的 .c 放这里（build.py 自动编译 code/*.c）
-│     ├─ libraries/                  # 逐飞库（zf_common/zf_driver/zf_device/zf_components）+ iLLD（TC37A）
-│     ├─ tools/build.py              # 编译 + 链接 + 生成 app.hex
-│     ├─ tools/include.rsp           # 头文件搜索路径
-│     ├─ tools/illd_sources.txt      # 参与编译的 iLLD 源文件清单（116 个）
-│     ├─ TC377_Library.ld            # GNU ld 链接脚本（对应原 ADS 的 Lcf_Tasking_Tricore_Tc.lsl）
-│     ├─ trapvec.S                   # CPU0/1/2 trap 向量表
-│     └─ build/                      # 编译产物：app.elf / app.hex / app.map / obj/
-│        └─ tmp/                     # 编译临时文件（GCC 的 TMP/TEMP/TMPDIR 指向这里）
+│  ├─ MyTc377App/                    # TC377 主工程：编译 + 扩展烧录/调试（默认）
+│  │  ├─ .vscode/launch.json         # 调试/烧录配置（device、ELF、HEX、cfg）
+│  │  ├─ .vscode/tasks.json          # Ctrl+Shift+B -> python tools/build.py
+│  │  ├─ debug/my_board.cfg          # 板级配置（DAP 时钟、SBC 看门狗、外设挂起）
+│  │  ├─ user/                       # 逐飞 E01 例程：cpu0_main.c / cpu1_main.c / cpu2_main.c / isr.c
+│  │  ├─ code/                       # 你自己的 .c 放这里
+│  │  ├─ libraries/                  # 逐飞库 + iLLD（TC37A）
+│  │  ├─ tools/build.py              # 编译 + 链接 + 生成 app.hex（-mtc162）
+│  │  ├─ tools/include.rsp           # 头文件搜索路径
+│  │  ├─ tools/illd_sources.txt      # 参与编译的 iLLD 源文件清单（116 个）
+│  │  ├─ TC377_Library.ld            # GNU ld 链接脚本
+│  │  ├─ trapvec.S                   # CPU0/1/2 trap 向量表
+│  │  ├─ README.md                   # TC377 工程说明
+│  │  └─ build/                      # 编译产物：app.elf / app.hex / app.map / obj/ / tmp/
+│  └─ MyTc264App/                    # TC264(TC26xB) 工程：仅 GCC 编译（扩展不支持 TC26x 调试）
+│     ├─ .vscode/tasks.json          # Ctrl+Shift+B -> python tools/build.py（无 launch.json）
+│     ├─ debug/my_board.cfg          # 备用板级脚本占位
+│     ├─ user/                       # 逐飞 TC264 E01 例程（双核：cpu0_main.c / cpu1_main.c / isr.c）
+│     ├─ code/                       # 你自己的 .c 放这里
+│     ├─ libraries/                  # 逐飞库 + iLLD（TC26B）
+│     ├─ tools/build.py              # 编译 + 链接 + 生成 app.hex（-mcpu=tc26xx）
+│     ├─ tools/include.rsp           # 头文件搜索路径（70 个目录）
+│     ├─ tools/illd_sources.txt      # 参与编译的 iLLD 源文件清单（105 个）
+│     ├─ TC264_Library.ld            # GNU ld 链接脚本（BMHD/复位/共享向量表/DSRAM1）
+│     ├─ trapvec.S                   # CPU0/1 trap 向量表
+│     ├─ Lcf_Tasking_Tricore_Tc.lsl  # 原 ADS 链接脚本（参考对照）
+│     ├─ README.md                   # TC264 工程说明
+│     └─ build/                      # 编译产物
 ├─ gui/
 │  ├─ infineon_gui.py                # 图形化编译/烧录/复位/会话控制/串口监视器
 │  ├─ run_gui.bat                    # 双击启动 GUI
@@ -285,12 +316,12 @@ dir "$env:USERPROFILE\.vscode\extensions\fabtrie.aurix-debugger-*"
 │  └─ das_install.log                # DAS 安装日志（安装后生成）
 ├─ DAS/                              # 安装后的 Infineon TAS/DAS（tas_server.exe 等）
 ├─ tricore-gcc-13.4.1/               # 解压后的 TriCore GCC 工具链
-├─ deploy_state.json                 # 部署结果记录（自动生成）
+├─ deploy_state.json                 # 部署结果记录（自动生成，含 target/das_dir 等）
 └─ （可选）Coding-Infineon-In-Vscode/  # 如果仓库克隆在子目录里
 ```
 
 > 工具链路径：`<TARGET>\tricore-gcc-13.4.1\bin\tricore-elf-gcc.exe`
-> 编译器参数必须用 **`-mtc162`**（TC1.6.2 架构）；**不要写 `-mcpu=tc37xx`**，该 GCC 没有这个 `-mcpu` 值，会报错。
+> 编译参数按工程区分：**TC377 用 `-mtc162`**；**TC264 用 `-mcpu=tc26xx`**（选中工具链的 `tc161` multilib）。不要给 TC377 写 `-mcpu=tc37xx`（该 GCC 没有这个值，会报错）。
 
 ## 3.2 快速开始（3 分钟版）
 
@@ -303,6 +334,7 @@ dir "$env:USERPROFILE\.vscode\extensions\fabtrie.aurix-debugger-*"
    - 点顶部调试工具栏的“继续”运行程序，或按 F10 单步；
    - 工具栏上的 **Flash Target** 是重新烧录，**Reset** 是复位。
 6. 不想用 VS Code 调试时：双击 `<TARGET>\gui\run_gui.bat`，用图形界面点“编译 / 烧录运行 / 暂停 / 继续 / 串口监视器”。
+7. 想编译 TC264 示例：VS Code 打开 `<TARGET>\projects\MyTc264App` 按 **Ctrl+Shift+B**，或命令行 `python "<TARGET>\projects\MyTc264App\tools\build.py" clean`。注意 TC264 **只能编译**，不能用本扩展烧录/调试（见 3.14）。
 
 > 现在没有探头的话：第 5 步会在连接时报 `Examination failed: TAS: no device connected`，属正常；先把第 3 步和 GUI 玩通，等探头到了再验证烧录。
 
@@ -383,7 +415,7 @@ TC33x、TC33xEXT、TC35x、TC36x、TC37x、TC37xEXT、TC38x、TC39x
 
 ### 3.4.2 在图形界面里选
 
-GUI 顶部 **“调试芯片 (launch.json 的 device)”** 下拉框选择后，会自动把 `.vscode\launch.json` 中 `type=aurixdbg` 配置的 `device` 改成新值（并给出提示：示例工程只适配 TC377）。
+GUI 顶部 **“调试芯片 (launch.json 的 device)”** 下拉框选择后，会自动把 `.vscode\launch.json` 中 `type=aurixdbg` 配置的 `device` 改成新值（并给出提示：`MyTc377App` 按 TC377 制作；扩展不支持 TC26x，TC264 工程无调试配置）。
 
 ### 3.4.3 怎么确认连上的就是目标芯片
 
@@ -406,7 +438,7 @@ python tools\build.py
 python tools\build.py clean
 ```
 
-- 首次全量约 75~120 秒（175 个源文件），之后只重编修改过的文件，通常 1 秒内完成链接。
+- 首次全量：TC377 约 75~120 秒（175 个源文件），TC264 约 50~60 秒（162 个源文件）；之后只重编修改过的文件，通常几秒内完成链接。
 - 成功输出（实测）：
 
 ```text
@@ -676,7 +708,7 @@ PATH 改了只对**新开**的终端/VS Code 生效：重启 VS Code；或在终
 VS Code 没有 AURIX 新建向导；复制 `projects\MyTc377App` 或新建文件夹放好文件后用“文件 → 打开文件夹”打开（见 3.3）。
 
 **Q8：怎么选芯片？**
-改 `.vscode\launch.json` 的 `device` 或在 GUI 下拉框选择；支持值见 3.4。注意本示例工程只适配 TC377（TC37x），其他芯片需匹配的启动/链接/库。
+改 `.vscode\launch.json` 的 `device` 或在 GUI 下拉框选择；支持值见 3.4。注意 `MyTc377App` 只适配 TC377（TC37x），`MyTc264App` 只适配 TC264（TC26xB，仅编译）；其他芯片需匹配的启动/链接/库（见 3.14）。
 
 **Q9：调试/下载按键在哪？**
 - 编译：`Ctrl+Shift+B`（或 GUI “编译”）；
@@ -700,6 +732,8 @@ GUI 会自动搜索仓库及其父目录、`deploy_state.json`、`TAS_INSTALL_DI
 
 ## 3.12 本仓库对逐飞库做了哪些 GCC 适配
 
+> 这里以 **TC377** 为主说明；**TC264（TC26xB）的适配**见 3.14 和 [projects/MyTc264App/README.md](projects/MyTc264App/README.md)。
+
 原始逐飞 TC377 开源库是给 ADS（TASKING 编译器）的工程；为了用 TriCore GCC 13.4.1 编译，工程副本里做了这些改动（原始压缩包未改）：
 
 1. **新增 `TC377_Library.ld`**：按原 `Lcf_Tasking_Tricore_Tc.lsl` 改写：
@@ -718,13 +752,13 @@ GUI 会自动搜索仓库及其父目录、`deploy_state.json`、`TAS_INSTALL_DI
 
 ## 3.13 限制、未验证项与许可
 
-- **硬件未验证**：本仓库的编译、ELF/HEX 布局、启动表等已在本机验证，但**没有在真实 TC377 板子上跑过**（交付时本机无 miniWiggler）；首次上板请从“停在 `core0_main` 入口 → 单步过 `clock_init` → 继续运行看 LED”开始验证。
-- **芯片范围**：示例工程只针对 TC377（TC37x）；其它 AURIX 芯片需对应的 iLLD/逐飞库、启动/链接脚本和编译参数。
+- **硬件未验证**：本仓库的编译、ELF/HEX 布局、启动表等已在本机验证，但**没有在真实 TC377/TC264 板子上跑过**（本机无 miniWiggler/无板）；首次上板请从“停在 `core0_main` 入口 → 单步过 `clock_init` → 继续运行看 LED”开始验证。
+- **芯片范围**：仓库带 `MyTc377App`（TC377/TC37x，编译+扩展烧录调试）与 `MyTc264App`（TC264/TC26xB，**仅编译**）；**AURIX Debugger 1.2.1 不支持 TC26x/TC27x 等 TC2xx**。其它 TC33x/TC35x/TC36x/TC38x/TC39x 需对应的 iLLD/逐飞库、启动/链接脚本和编译参数（扩展的 `device` 支持它们，但需匹配的调试工程），详见 3.14。
 - **DAS 安装包**：Infineon 闭源免费软件，仓库不直接分发；按 2.4 从官方页面下载（需 myInfineon 账号）。
 - **`zf_device_config.a`**：TASKING 二进制库未链接；相关设备（如摄像头）若用到需自行用 GCC 重新生成/替换。
-- **UCB/BMHD 写入**有锁片风险，操作前务必确认并在 `launch.json` 加 `ucbWrite: true`；详见 3.6.5。
+- **UCB/BMHD 写入**（TC377）有锁片风险，操作前务必确认并在 `launch.json` 加 `ucbWrite: true`；详见 3.6.5。TC264 的 BMHD 位于 PFlash 0x80000000/0x80020000，随 HEX 一起烧写，用 ADS 等工具时注意包含。
 - **许可**：
-  - 逐飞 TC377 / TC264 开源库：GPL3.0（分别见 `projects/MyTc377App/libraries/doc/`、`projects/MyTc264App/libraries/doc/` 内说明与 `LICENSE` 文件）；
+  - 逐飞 TC377 / TC264 开源库：GPL3.0（分别见 `projects/MyTc377App/libraries/doc/`、`projects/MyTc264App/libraries/doc/` 的 `GPL3_permission_statement.txt` 与 `version.txt`）；
   - 英飞凌 iLLD：Boost Software License / Infineon 许可（源文件头保留原声明）；
   - AURIX Debugger 扩展：MIT（fabtrie/vscode-aurix-debugger）；
   - Infineon TAS/DAS：Infineon 官方许可，按官方安装包安装；

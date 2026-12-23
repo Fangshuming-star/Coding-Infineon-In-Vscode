@@ -40,7 +40,7 @@ python tools\build.py clean    # 清理 build\obj 后全量编译
 ```text
    text    data     bss     dec     hex filename
   57826    1808    1824   61458    f012 build\app.elf
-OK: build\app.elf (2151824 bytes), build\app.hex (167856 bytes)
+OK: build\app.elf (2151824 bytes), build\app.hex (167856 bytes)   # ELF 大小随工程路径/调试信息有几十字节差异，HEX 固定 167856 字节
 ```
 
 - 编译器参数：`-mcpu=tc26xx -O2 -g -ffunction-sections -D__CPU__=tc26xb -D__HIGHTEC__ -Wno-unknown-pragmas @tools/include.rsp`
@@ -58,7 +58,7 @@ OK: build\app.elf (2151824 bytes), build\app.hex (167856 bytes)
    - 中断向量表：**CPU0/CPU1 共用** `0x800F4000`（`__INTTAB_CPU0 = __INTTAB_CPU1 = 0x800F4000`），256 个槽 × 32 字节，`.intvec_tc0_<prio>` 精确落位（E01 全部是 `IFX_INTERRUPT(..., 0, prio)`）；
    - 代码/只读数据从 0x80020020 起放在 PFlash0，避开 BMHD_1 和向量表；
    - `.data/.bss` 放在 **DSRAM1（0x60000000，120K）**，与原 LSL 默认宿主 CPU1 一致，`.data` LMA 在 PFlash0；由 `Ifx_C_Init` 的 `__clear_table/__copy_table` 完成搬运/清零；
-   - CPU0 栈/CSA 在 DSRAM0 顶部（72K：USTACK 2K @0x7000EE00、ISTACK 1K @0x7000F700、CSA 8K @0x7000FC00）；CPU1 在 DSRAM1 顶部（120K：USTACK 1K 前偏移 0x1AE00、ISTACK 0x1B700、CSA 0x1BC00）；heap 2K @0x6001A600；
+   - CPU0 栈/CSA 在 DSRAM0 顶部（72K：USTACK 2K @0x7000EE00、ISTACK 1K @0x7000F700、CSA 8K @0x7000FC00）；CPU1 在 DSRAM1 顶部（120K：USTACK 2K @0x6001AE00、ISTACK 1K @0x6001B700、CSA 8K @0x6001BC00）；heap 2K @0x6001A600；
    - 符号 `__A0_MEM`=0x60008000、`__A1_MEM/__A8_MEM`=0x80028000、`__A9_MEM`=0，满足 iLLD CStart0/1 启动时对 SDA 基址寄存器的初始化。
 2. **TASKING pragma 隔离**：`user/cpu0_main.c`、`user/cpu1_main.c`、`libraries/zf_driver/zf_driver_dma.c` 里的 `#pragma section all ...` 用 `#ifdef __TASKING__ ... #endif` 包起来；GCC 下变量统一落 `.data/.bss`（DSRAM1）。原 `cpu0_main.c` 的 `cpu0_dsram` 段因此合并到 DSRAM0 之外（CPU0 经 SRI 访问 DSRAM1，功能可用但访问延迟略高；如需严格放 DSRAM0 可再扩展链接脚本）。
 3. **中断配置**：TC264 的 `user/isr_config.h` 不含三元 `VECTAB_NUM` 宏，`isr.c` 里直接写 `IFX_INTERRUPT(name, 0, prio)`，GCC 的 `IFX_INTERRUPT` 可直接生成 `.intvec_tc0_<prio>` 桩代码，无需改宏。

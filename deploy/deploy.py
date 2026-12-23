@@ -456,9 +456,14 @@ def main():
         copy_tree_if_needed(repo_root / "projects", target / "projects")
         copy_tree_if_needed(repo_root / "gui", target / "gui")
         copy_tree_if_needed(repo_root / "deploy", target / "deploy")
-        if (repo_root / "README.md").exists() and not (target / "README.md").exists():
-            shutil.copy2(repo_root / "README.md", target / "README.md")
-            log("  已复制 README.md")
+        if (repo_root / "docs").is_dir():
+            copy_tree_if_needed(repo_root / "docs", target / "docs")
+        for docname in ("README.md", "CHANGELOG.md"):
+            src_doc = repo_root / docname
+            dst_doc = target / docname
+            if src_doc.exists() and not dst_doc.exists():
+                shutil.copy2(src_doc, dst_doc)
+                log(f"  已复制 {docname}")
     else:
         log("  仓库就在目标目录中，跳过复制")
     project = target / "projects" / "MyTc377App"
